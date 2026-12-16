@@ -1,0 +1,19 @@
+# Larry wiki: log
+
+Append-only. Newest at the bottom. One entry per change, in this form:
+
+`## [YYYY-MM-DD] <ingest|update|lint> | <short title>` then one to three lines on what changed and which pages.
+
+## [2026-12-16] ingest | Wiki created
+Built the first pass of every page from `CLAUDE.md`, `docs/KEY_CONCEPTS.md`, `docs/FUNCTIONS.md`, `docs/TOOLS.md`, the specs in `docs/`, and the git history on `main` (64d56d6) plus the open setup PR (#1, c95d541).
+
+## History before the wiki (from git, for context)
+- 2026-02-20: first commit.
+- 2026-10-13: matchup windows fixed (spans of weeks, All-Star 14-day week).
+- 2026-10-14 to 10-15: preseason board, Larry projections (shipped off), Draft Room, rankings v3 and live draft sync.
+- 2026-10-16: league pass spec written (not built).
+- 2026-10-22: rankings v3.1 (unprojected players start at replacement level).
+- 2026-10-23: chat and Larry's Move switched to streaming to stop 10s timeouts.
+- 2026-10-26 to 10-31: trade analyzer and finder, Team of the Week, reports, Must Roster tags, Move and chat can call app tools, pickup timing rule.
+- 2026-11-02: Game Plan and pickup Targets. Last merge to `main`.
+- 2026-11-13: setup PR #1 opened (CI, daily caps, shorter CLAUDE.md). Still open.
