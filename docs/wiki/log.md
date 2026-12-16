@@ -17,3 +17,6 @@ Built the first pass of every page from `CLAUDE.md`, `docs/KEY_CONCEPTS.md`, `do
 - 2026-10-26 to 10-31: trade analyzer and finder, Team of the Week, reports, Must Roster tags, Move and chat can call app tools, pickup timing rule.
 - 2026-11-02: Game Plan and pickup Targets. Last merge to `main`.
 - 2026-11-13: setup PR #1 opened (CI, daily caps, shorter CLAUDE.md). Still open.
+
+## [2026-12-16] update | iPhone widget feed
+Added widget.md for GET /api/widget (matchup score, saved Move, injuries). Linked it from index.md and larrys-move.md.
