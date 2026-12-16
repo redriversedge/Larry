@@ -4,6 +4,15 @@ ESPN fantasy basketball analytics PWA. Deployed at larrybball.netlify.app via Gi
 
 This file is the rules. The detail lives in docs and is linked below: read the relevant doc before changing that area.
 
+## Project wiki
+
+`docs/wiki/` is Claude's working map of Larry: how each part works, decisions made on purpose, and open work.
+
+- Start every task by reading `docs/wiki/index.md`, then the pages for the area you will touch.
+- After a change merges, update the pages it touches and append one entry to `docs/wiki/log.md`.
+- Code and this file win over the wiki. If they disagree, fix the wiki.
+- No league member data, cookies or keys in the wiki. The repo is public.
+
 ## Architecture
 
 **Legacy frontend (production surface):** vanilla JS in `js/`, no framework, no build step. Files deploy to the browser as-is.
@@ -155,6 +164,7 @@ Files in `js/` deploy straight to the browser with no build step, so whatever is
 
 ## Reference docs
 
+- `docs/wiki/index.md` -- Project wiki: start here. Map of every area, decisions, open work, update log.
 - `docs/KEY_CONCEPTS.md` -- State, per-game stats, season ids, DURANT ranking, preseason board v3, replacement line, projections, Draft Room. Read before touching rankings, projections or the draft.
 - `docs/FUNCTIONS.md` -- Netlify functions (streaming, thinking, frames, limits), the analysis engines, Larry Chat.
 - `docs/TOOLS.md` -- Backtest gates and data refreshers.
