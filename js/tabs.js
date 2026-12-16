@@ -3083,6 +3083,29 @@ function setMatchupPickupLimit(value) {
   if (typeof toast === 'function') toast('Pickup limit saved');
 }
 
+// The four lines for Netlify's environment variables (see the iPhone Widget
+// card in Settings and netlify/functions/larry-widget.mjs).
+function widgetSetupText() {
+  var e = S.espn || {};
+  return [
+    'LARRY_WIDGET_LEAGUE_ID=' + (e.leagueId || ''),
+    'LARRY_WIDGET_TEAM_ID=' + ((S.myTeam && S.myTeam.teamId) || ''),
+    'LARRY_WIDGET_ESPN_S2=' + (e.espnS2 || ''),
+    'LARRY_WIDGET_SWID=' + (e.swid || '')
+  ].join('\n');
+}
+
+function copyWidgetSetup() {
+  var text = widgetSetupText();
+  var done = function() { if (typeof toast === 'function') toast('Widget setup copied'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function() { fallbackCopy(text); done(); });
+  } else {
+    fallbackCopy(text);
+    done();
+  }
+}
+
 function renderSettingsPage() {
   var html = '';
 
@@ -3100,6 +3123,14 @@ function renderSettingsPage() {
   // Phase 2: Disconnect clears cookies and cached league/team/roster data,
   // then drops the user back at the wizard. Theme and prefs survive.
   html += '<button class="btn btn-warning btn-full" style="margin-top:8px" onclick="if(confirm(\'This will sign you out of ESPN and clear your cookies. You will need to reconnect to use Larry.\'))disconnectEspn()">Disconnect ESPN</button>';
+  html += '</div>';
+
+  // iPhone widget. The widget reads /api/widget, which needs this league's
+  // ESPN cookies as Netlify environment variables. This copies those lines
+  // for the owner to paste into Netlify; nothing is shown on screen.
+  html += '<div class="card"><div class="card-header">iPhone Widget</div>';
+  html += '<div class="settings-row"><span>Copies your league and ESPN sign-in as the lines Netlify needs for the widget. Paste them only into your own Netlify site.</span></div>';
+  html += '<button class="btn btn-secondary btn-full" style="min-height:44px" onclick="copyWidgetSetup()">Copy widget setup</button>';
   html += '</div>';
 
   // Pickups per matchup. ESPN usually reports it; when it does not (or gets

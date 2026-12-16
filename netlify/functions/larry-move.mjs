@@ -41,6 +41,7 @@ const MODEL = process.env.ANTHROPIC_MOVE_MODEL || process.env.ANTHROPIC_MODEL ||
 // inside the 25s cap at the measured rate.
 import { CHAT_TOOLS, normalizeAppToolTurns } from '../shared/app-tools.mjs';
 import { checkDailyCap, DAILY_CAP_MESSAGE } from '../shared/daily-cap.mjs';
+import { saveWidgetMove } from '../shared/widget-move.mjs';
 
 // Larry's Move can ask the app for more than the payload holds, the same way
 // chat does (netlify/shared/app-tools.mjs, run by js/chat-tools.js in the
@@ -983,6 +984,9 @@ export default async (req, context) => {
           cacheSet(hash, move);
           ctrl.enqueue(encoder.encode(frame({ move: move, cached: false })));
           ctrl.enqueue(encoder.encode(frame({ done: true })));
+          // The iPhone widget shows the owner's latest Move. Only the league
+          // in LARRY_WIDGET_LEAGUE_ID is saved; never throws.
+          await saveWidgetMove(body, move);
         }
       } catch (e) {
         const timedOut = capFired || (e && e.name === 'AbortError');
