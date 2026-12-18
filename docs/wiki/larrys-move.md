@@ -10,4 +10,6 @@ The card at the top of the Roster tab that says what to do today (or next).
 - **Caching:** client cache keyed on last sync, local date and payload; it only calls on tap or Refresh. Server cache is in memory (30 min) and is lost when the function restarts.
 - **Owner's rule:** stream hard, protect the core. Today's move is treated as the next step of the Game Plan.
 
+- **Widget:** when a Move finishes for the widget league, a short summary is saved to Netlify Blobs for the iPhone widget. See [widget.md](widget.md).
+
 Known gaps: see [open-work.md](open-work.md) (server cache in memory, core cut of 75 hard-coded).

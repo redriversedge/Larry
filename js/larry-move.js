@@ -363,6 +363,13 @@ function buildLarryMovePayload() {
     pickupStartsOn: shortDayLabel(pickupStartDateStr()),
     pickupStartsToday: pickupStartDateStr() === localDateStr(new Date()),
     syncedAt: (S.espn && S.espn.lastSync) || '',
+    // Lets the server save this Move for the iPhone widget. Only the league
+    // named in LARRY_WIDGET_LEAGUE_ID is saved, and none of this reaches the
+    // model (netlify/shared/widget-move.mjs).
+    widgetOwner: {
+      leagueId: String((S.espn && S.espn.leagueId) || ''),
+      teamId: (S.myTeam && S.myTeam.teamId) || 0
+    },
     league: {
       scoringType: S.league.scoringType,
       categories: cats.map(function(c) { return c.abbr; }),
