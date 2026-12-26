@@ -217,3 +217,38 @@ describe("espn.js on a linked device", () => {
     expect(expired.S.espn).toMatchObject({ cookieExpired: true, pass: { off: false } });
   });
 });
+
+describe("the background update and an opening link", () => {
+  function worker(controller: any, busy: boolean) {
+    const core = fs.readFileSync(path.join(ROOT, "js/core.js"), "utf8");
+    const src = core.slice(core.indexOf("function registerServiceWorker"), core.indexOf("function showUpdateToast"));
+    const log: string[] = [];
+    let changed = () => {};
+    const navigator = { serviceWorker: {
+      controller, addEventListener: (_n: string, fn: () => void) => { changed = fn; }, register: async () => {},
+    } };
+    new Function("navigator", "location", "SYNC_IN_PROGRESS", "LeagueLinks", "showUpdateToast", src + "\nregisterServiceWorker();")(
+      navigator, { reload: () => log.push("reload") }, false, { isBusy: () => busy }, () => log.push("toast"));
+    return { log, change: () => changed() };
+  }
+
+  it("does not reload a first visit, which would lose the link", () => {
+    const t = worker(null, true);
+    t.change();
+    expect(t.log).toEqual([]);
+    // A real update later in the same visit still arrives.
+    const later = worker(null, false);
+    later.change();
+    later.change();
+    expect(later.log).toEqual(["reload"]);
+  });
+
+  it("waits while a link opens, and otherwise still reloads for a new build", () => {
+    const busy = worker({}, true);
+    busy.change();
+    expect(busy.log).toEqual(["toast"]);
+    const idle = worker({}, false);
+    idle.change();
+    expect(idle.log).toEqual(["reload"]);
+  });
+});

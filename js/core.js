@@ -1661,12 +1661,17 @@ function initApp() {
 // days. Listening for controllerchange and reloading once closes the gap.
 function registerServiceWorker() {
   var reloaded = false;
+  // A first visit has no old build to replace, and reloading it would throw
+  // away a league link that is still opening.
+  var firstVisit = !navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', function() {
+    if (firstVisit) { firstVisit = false; return; }
     if (reloaded) return;
     reloaded = true;
     // A reload mid-edit would be rude, so only do it automatically when
     // there is nothing in flight the user would lose.
-    if (SYNC_IN_PROGRESS || (typeof _chatSending !== 'undefined' && _chatSending) ||
+    if (SYNC_IN_PROGRESS || (typeof LeagueLinks !== 'undefined' && LeagueLinks.isBusy()) ||
+        (typeof _chatSending !== 'undefined' && _chatSending) ||
         (typeof _larryMoveLoading !== 'undefined' && _larryMoveLoading)) {
       showUpdateToast();
       return;
