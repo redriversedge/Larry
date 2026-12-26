@@ -2,6 +2,18 @@
 
 Spec date: 2026-10-16 (revised: link only, no codes). Owner-approved. The owner understands that the invite link itself grants read access to the league, and accepts that.
 
+## As built (2026-12-26)
+
+Built as described below, with these changes. Where they differ, this section wins.
+
+- **The pass lives in a cookie the server sets** (`__Host-larry_pass`, HttpOnly, Secure, SameSite=Lax), not in localStorage. Scripts cannot read it, and iOS copies cookies, and only cookies, into a web app added to the Home Screen (Safari 17.2 release notes). This replaces the client-built manifest in section 4. **Still to verify on a real iPhone.** The "Paste your Larry link" fallback is built.
+- **`/join` serves the app itself**, not a separate page. The app reads and clears the fragment, then uses the team picker it already had. The chosen team is also saved with the link, because localStorage does not follow to the Home Screen.
+- **The owner proves himself with a key set in Netlify** (`LEAGUE_PASS_OWNER_KEY`), not a token that exists only on his phone, which could be lost along with the ability to turn links off. It also stops strangers from storing logins on this site. Settings, League Links, "Copy setup keys" makes both keys in the browser and copies them.
+- **Set both keys for the production context only.** Blobs stores are shared by every deploy, and this repo is public.
+- **A new read function**, `league-espn.mjs`, instead of a second mode in `espn-proxy.js`, so people who paste their own cookies are not touched. It allows only the views the app reads; anything else would be fetched as the owner.
+- **Turning a link off deletes its invite.** Usage and team are stored under a separate key, so a request in flight cannot bring the link back.
+- **The iPhone widget uses the saved login first**, then its own environment variables.
+
 ## Problem
 
 Larry reads a **private** ESPN league, so every request needs someone's `espn_s2` and `SWID` cookies. Today they live only in each device's localStorage. George and Sid (both in the league) have to redo the cookie and league-ID setup over and over:

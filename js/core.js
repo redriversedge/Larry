@@ -131,7 +131,10 @@ function initState() {
     espn: {
       leagueId: '', espnS2: '', swid: '', connected: false,
       lastSync: null, syncInterval: 2, autoSync: true,
-      syncLog: [], syncMethod: 'proxy'
+      syncLog: [], syncMethod: 'proxy',
+      // Set on a device opened from a league link (js/league-links.js):
+      // { label, teamSaved, off }. Such a device holds no ESPN cookies.
+      pass: null
     },
     league: {
       name: '', seasonId: computeSeasonId(), segmentId: 0, teamCount: 0,
@@ -483,6 +486,7 @@ function isSectionCollapsed(key) { return !!S.prefs.collapsedSections[key]; }
 function render() {
   var container = document.getElementById('tab-content');
   if (!container) return;
+  if (typeof LeagueLinks !== 'undefined' && LeagueLinks.renderScreen(container)) return;
   if (!S.setupComplete) { renderSetup(container); return; }
   if (needsTeamSelection()) { renderTeamSelector(container); return; }
   safeRender(container);
@@ -502,6 +506,10 @@ function safeRender(container) {
       // about the cookie-expired state.
       if (S.espn && S.espn.cookieExpired && typeof renderEspnExpiredBanner === 'function') {
         container.insertAdjacentHTML('afterbegin', renderEspnExpiredBanner());
+      }
+      if (typeof LeagueLinks !== 'undefined') {
+        var installTip = LeagueLinks.renderInstallTip();
+        if (installTip) container.insertAdjacentHTML('afterbegin', installTip);
       }
       // Same idea for stale data: either the stored season no longer matches
       // the calendar, or a migration reshaped stats that only a sync can
@@ -684,7 +692,8 @@ function renderSetupStep1() {
   html += '<div class="setup-card"><h2>Choose Your Theme</h2>';
   html += '<p class="text-sm muted" style="margin-bottom:12px">Pick a color scheme. You can always change this later in Settings.</p>';
   html += renderThemePicker(getCurrentThemeId());
-  html += '<button class="btn btn-primary btn-full" onclick="_setupStep=2;render()">Get Started</button></div>';
+  html += '<button class="btn btn-primary btn-full" onclick="_setupStep=2;render()">Get Started</button>';
+  html += '<button class="btn btn-secondary btn-full" style="min-height:44px;margin-top:8px" onclick="LeagueLinks.paste()">I have a Larry link</button></div>';
   return html;
 }
 
@@ -972,6 +981,7 @@ function completeSetup() {
 }
 
 function resetSetup() {
+  if (typeof LeagueLinks !== 'undefined') LeagueLinks.forget();
   S.espn = initState().espn; S.league = initState().league; S.myTeam = initState().myTeam;
   S.teams = []; S.setupComplete = false; S.espn.connected = false;
   _setupStep = 1; _wizardData = { leagueId: '', espnS2: '', swid: '' };
@@ -993,6 +1003,7 @@ function gotoBookmarkletInstall() {
 // Phase 2: clear ESPN cookies and cached league/team/roster data, then
 // drop the user back at the wizard. Theme, watchlist, prefs are kept.
 function disconnectEspn() {
+  if (typeof LeagueLinks !== 'undefined') LeagueLinks.forget();
   S.espn = initState().espn;
   S.league = initState().league;
   S.myTeam = initState().myTeam;
@@ -1029,10 +1040,18 @@ function reconnectEspn() {
   window.location.href = '/connect';
 }
 
+// Normally only a connected app syncs by itself. Two others must try on load:
+// a linked device, because someone else fixes an expired login and nothing
+// here would notice, and a device that just came back from /link, which
+// clears lastSync and leaves the new cookies unproven.
+function shouldAutoRefresh() {
+  return !!(S.espn.connected || S.espn.pass || (S.espn.espnS2 && S.espn.lastSync === null));
+}
+
 // --- AUTO REFRESH (v3: on load + every 2 min) ---
 function startAutoRefresh() {
   if (AUTO_REFRESH_TIMER) clearInterval(AUTO_REFRESH_TIMER);
-  if (!S.espn.connected) return;
+  if (!shouldAutoRefresh()) return;
   // Sync immediately on load
   ESPNSync.syncAll();
   // Then every 2 minutes
@@ -1622,9 +1641,11 @@ function initApp() {
   applyTheme(S.prefs.theme);
   buildNav();
   initKeyboard();
+  LeagueLinks.boot();
   render();
   updateNav();
-  if (S.setupComplete && S.espn.connected) {
+  // Opening a link starts its own sync once the server has answered.
+  if (S.setupComplete && !LeagueLinks.isBusy() && shouldAutoRefresh()) {
     startAutoRefresh();
     updateSyncIndicator();
   }

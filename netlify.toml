@@ -31,3 +31,10 @@
   from = "/connect"
   to = "/public/connect-bookmarklet.html"
   status = 200
+
+# League links (/join#p=...). The app itself reads the fragment, which the
+# browser never sends here, so the link's secret stays out of request logs.
+[[redirects]]
+  from = "/join"
+  to = "/index.html"
+  status = 200

@@ -33,14 +33,19 @@ js/chat.js, chat-tools.js   -- Larry chat and the app tools it can call
 js/larry-move.js        -- Larry's Move card
 js/gameplan.js          -- Game Plan (Matchup tab)
 js/reports.js           -- League reports
+js/league-links.js      -- League links: open Larry from a link, and the owner's Settings card
 sw.js                   -- Service worker (bump CACHE_VERSION on every deploy)
 netlify/functions/espn-proxy.js        -- ESPN API CORS proxy
+netlify/functions/league-pass.mjs      -- League links: make, open, turn off
+netlify/functions/league-espn.mjs      -- ESPN reads for devices opened from a link
 netlify/functions/larry-chat.mjs       -- Chat (streams)
 netlify/functions/larry-move.mjs       -- Larry's Move (streams)
 netlify/functions/larry-plan.mjs       -- Game Plan (streams)
 netlify/functions/recommend-explain.ts -- Two-sentence pickup rationale
 netlify/shared/app-tools.mjs   -- Tool schemas and turn validation for chat and Move
 netlify/shared/daily-cap.mjs   -- Daily request caps in Netlify Blobs
+netlify/shared/league-pass.mjs -- League links: encryption, storage, the link cookie
+netlify/shared/espn-league.mjs -- Server-side ESPN league read
 public/                 -- /connect bookmarklet install, /link cookie handler
 src/                    -- TypeScript engine, cookies, shared types
 dist/                   -- Built bundles, committed
@@ -105,7 +110,7 @@ Files in `js/` deploy straight to the browser with no build step, so whatever is
 
 - Endpoint: `https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/{seasonId}/segments/0/leagues/{leagueId}`
 - Views: `mTeam`, `mRoster`, `mMatchup`, `mMatchupScore`, `mSettings`, `kona_player_info`
-- Auth: `Cookie: espn_s2={espn_s2}; SWID={swid}` passed via proxy
+- Auth: `Cookie: espn_s2={espn_s2}; SWID={swid}` passed via proxy. Build request headers with `leagueHeaders()` in `espn.js`: a device opened from a league link sends no ESPN credentials.
 - Position IDs: 1=PG, 2=SG, 3=SF, 4=PF, 5=C, 12=Bench, 13=IR
 - Stat IDs: 0=PTS, 1=BLK, 2=STL, 3=AST, 6=REB
 
@@ -159,6 +164,7 @@ Files in `js/` deploy straight to the browser with no build step, so whatever is
 - Add an HTML page without the home-screen icon block (manifest, 180px `apple-touch-icon`, favicon, `apple-mobile-web-app-title`). Phones take the icon from whichever page is open when "Add to Home Screen" is tapped; `/connect` and `/link` had none, so the app was saved as a letter "L". Icons are generated from `assets/icon-512.png`: opaque 180px for iOS at `/apple-touch-icon.png`, and `icon-maskable-*.png` with the art inside the 80% safe zone for Android.
 - Commit any league member's draft history, manager names, or derived profiles. The repo is public. Tests use the synthetic generator in `tests/engine/draftFixtures.ts`; real exports live in git-ignored `tests/fixtures/users/`.
 - Measure Draft Room reach against `draftRanksByRankType` or `ownership.averageDraftPosition` for a PAST season. Both are end-of-season values and make every manager look like a genius or an idiot depending on who broke out. Use `data/espn-adp-history.json`.
+- Return, log or store in the clear the ESPN login saved for league links, or add a view to `VIEWS` in `league-espn.mjs` that shows the signed-in manager's own claims, offers or messages. Those requests go to ESPN as the owner. See `docs/LEAGUE_PASS_SPEC.md`.
 - Commit directly to `main`
 - Use em dashes in any file (use commas, periods, or double hyphens)
 

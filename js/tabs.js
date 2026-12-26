@@ -3120,18 +3120,27 @@ function renderSettingsPage() {
   html += '<div class="settings-row"><label>Status</label><span class="' + (S.espn.connected ? 'stat-positive' : 'stat-negative') + '">' + (S.espn.connected ? 'Connected' : 'Disconnected') + '</span></div>';
   html += '<button id="sync-now-btn" class="btn btn-primary btn-full" ' +
     'style="min-height:44px" onclick="doManualSync(this)">Sync Now</button>';
+  if (LeagueLinks.isLinked()) {
+    html += '<button class="btn btn-warning btn-full" style="margin-top:8px;min-height:44px" onclick="if(confirm(\'Sign out of this link? You will need the link again to come back.\'))disconnectEspn()">Sign out of this link</button>';
+  } else {
   // Phase 2: Disconnect clears cookies and cached league/team/roster data,
   // then drops the user back at the wizard. Theme and prefs survive.
   html += '<button class="btn btn-warning btn-full" style="margin-top:8px" onclick="if(confirm(\'This will sign you out of ESPN and clear your cookies. You will need to reconnect to use Larry.\'))disconnectEspn()">Disconnect ESPN</button>';
+  }
   html += '</div>';
+
+  html += LeagueLinks.renderSettingsCard();
 
   // iPhone widget. The widget reads /api/widget, which needs this league's
   // ESPN cookies as Netlify environment variables. This copies those lines
-  // for the owner to paste into Netlify; nothing is shown on screen.
+  // for the owner to paste into Netlify; nothing is shown on screen. A
+  // linked device has no cookies to copy.
+  if (!LeagueLinks.isLinked()) {
   html += '<div class="card"><div class="card-header">iPhone Widget</div>';
   html += '<div class="settings-row"><span>Copies your league and ESPN sign-in as the lines Netlify needs for the widget. Paste them only into your own Netlify site.</span></div>';
   html += '<button class="btn btn-secondary btn-full" style="min-height:44px" onclick="copyWidgetSetup()">Copy widget setup</button>';
   html += '</div>';
+  }
 
   // Pickups per matchup. ESPN usually reports it; when it does not (or gets
   // it wrong), the owner sets it here and Larry's Move, chat and the card
@@ -3252,6 +3261,8 @@ function renderSettingsPage() {
 // directly to /connect (bookmarklet install page), bypassing the
 // wizard so users keep their league ID and prefs.
 function renderEspnExpiredBanner() {
+  // Someone on a league link has no ESPN login of their own to reconnect.
+  if (LeagueLinks.isLinked()) return LeagueLinks.renderExpiredBanner();
   return '<div class="alert alert-danger" style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
     '<div style="flex:1;min-width:200px"><strong>ESPN session expired.</strong> Reconnect ESPN to continue.</div>' +
     '<button class="btn btn-primary btn-sm" onclick="reconnectEspn()" style="white-space:nowrap">Reconnect ESPN</button>' +
