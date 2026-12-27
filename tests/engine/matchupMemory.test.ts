@@ -151,7 +151,7 @@ describe("asking again when nothing has changed", () => {
     answers = [move()];
     expect(await d.ask()).toContain("Add Steals Streamer for tonight.");
     clock(21, 10, 2);
-    d.sync((s) => { s.matchup.strategy.winProb.STL = 0.44; });
+    d.sync((s: any) => { s.matchup.strategy.winProb.STL = 0.44; });
     expect(d.card()).not.toContain("something changed");
     const html = await d.ask();
     expect(html).toContain("Add Steals Streamer for tonight.");
@@ -173,7 +173,7 @@ describe("asking again when nothing has changed", () => {
     answers = [move()];
     clock(22, 20); // Tue 8 PM, games on: advice is for Wednesday
     await d.ask();
-    d.sync((s) => { s.matchup.strategy.winProb = { REB: 0.1, AST: 0.3, STL: 0.05, BLK: 0.1, PTS: 0.1 }; });
+    d.sync((s: any) => { s.matchup.strategy.winProb = { REB: 0.1, AST: 0.3, STL: 0.05, BLK: 0.1, PTS: 0.1 }; });
     expect(d.card()).not.toContain("something changed");
     await d.ask();
     expect(prompts).toHaveLength(1);
@@ -194,7 +194,7 @@ describe("when something does change", () => {
     })];
     await d.ask();
     clock(21, 15);
-    d.sync((s) => {
+    d.sync((s: any) => {
       s.allPlayers[0].injuryStatus = "OUT";
       s.matchup.strategy.winProb.STL = 0.12;
     });
@@ -212,7 +212,7 @@ describe("when something does change", () => {
     answers = [move(), move({ headline: "Chase boards.", goingFor: ["REB", "BLK"] })];
     await d.ask();
     clock(23, 10);
-    d.sync((s) => { s.matchup.strategy.winProb.STL = 0.08; });
+    d.sync((s: any) => { s.matchup.strategy.winProb.STL = 0.08; });
     const html = await d.ask();
     expect(html).toContain("Mon 10:00 AM: go for STL and REB.");
     expect(html).toContain("STL went from 41% to 8% to win.");
@@ -235,9 +235,9 @@ describe("when something does change", () => {
     d.S.allPlayers.push(player(30, "Dropped Star", { onTeamId: 7, durantRank: 30 }), player(31, "Drifter", { durantRank: 78 }));
     answers = [move()];
     await d.ask();
-    d.sync((s) => { s.allPlayers.find((p: any) => p.id === 31).durantRank = 74; });
+    d.sync((s: any) => { s.allPlayers.find((p: any) => p.id === 31).durantRank = 74; });
     expect(d.MatchupMemory.moveChanges(false)).toEqual([]);
-    d.sync((s) => {
+    d.sync((s: any) => {
       s.allPlayers.find((p: any) => p.id === 20).onTeamId = 7;
       s.allPlayers.find((p: any) => p.id === 30).onTeamId = 0;
       s.myTeam.players = s.myTeam.players.concat([s.allPlayers.find((p: any) => p.id === 21)]);
@@ -255,7 +255,7 @@ describe("one memory per matchup, team and person", () => {
     answers = [move(), move({ headline: "New week." })];
     await d.ask();
     clock(28, 10);
-    d.sync((s) => { s.league.currentMatchupPeriod = 11; s.matchup.startDate = "2026-12-28"; s.matchup.endDate = "2027-01-03"; });
+    d.sync((s: any) => { s.league.currentMatchupPeriod = 11; s.matchup.startDate = "2026-12-28"; s.matchup.endDate = "2027-01-03"; });
     expect(d.card()).toContain("Get Larry's Move");
     await d.ask();
     expect(prompts[1]).not.toContain("EARLIER ADVICE THIS MATCHUP");
@@ -267,7 +267,7 @@ describe("one memory per matchup, team and person", () => {
     clock(27, 21); // Sunday, games on: planning the next matchup
     await d.ask();
     clock(28, 9);
-    d.sync((s) => { s.league.currentMatchupPeriod = 11; s.matchup.startDate = "2026-12-28"; s.matchup.endDate = "2027-01-03"; });
+    d.sync((s: any) => { s.league.currentMatchupPeriod = 11; s.matchup.startDate = "2026-12-28"; s.matchup.endDate = "2027-01-03"; });
     expect(d.card()).toContain("Set up Monday.");
     expect(prompts).toHaveLength(1);
   });
