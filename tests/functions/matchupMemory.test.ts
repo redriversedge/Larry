@@ -14,7 +14,7 @@ import { _internal as moveInternal } from "../../netlify/functions/larry-move.mj
 // @ts-expect-error -- .mjs has no type declarations
 import { _internal as planInternal } from "../../netlify/functions/larry-plan.mjs";
 
-const { cleanRecord, memoryLines, mergeRecords, reconcile } = sharedMod as any;
+const { chatLines, cleanRecord, memoryLines, mergeRecords, reconcile } = sharedMod as any;
 const pass = passMod as any;
 const ORIGIN = "https://larrybball.netlify.app";
 const LOGIN = { espnS2: "FAKE" + "x".repeat(100), swid: "{AAAAAAAA-1111-2222-3333-444444444444}" };
@@ -181,5 +181,25 @@ describe("prompts", () => {
     }, { league: body.league, facts: { categories: [{ cat: "STL", winPct: 9 }, { cat: "REB", winPct: 52 }] }, memory: MEM });
     expect(plan.pivot.now).toBe("Go for REB. Stop chasing STL.");
     expect(plan.categories.map((c: any) => c.label)).toEqual(["Chase", "Let it go"]);
+  });
+});
+
+describe("chatLines", () => {
+  const entry = (n: number) => ({ when: "Mon " + n, from: "move", headline: "headline " + n + " " + "x".repeat(300), goingFor: ["STL"],
+    did: ["a".repeat(200), "b".repeat(200), "c".repeat(200)], why: ["d".repeat(300), "e".repeat(300), "f".repeat(300)], pivot: null });
+  it("stays within its size and drops the oldest advice first", () => {
+    const full = { given: "Tue", day: "Tue 12/22", headline: "h".repeat(300), read: "r".repeat(400), since: [],
+      actions: [1, 2, 3].map(() => ({ action: "a".repeat(300), reason: "b".repeat(400), detail: "c".repeat(400) })) };
+    const lines = chatLines({ move: full, plan: null, earlier: [1, 2, 3, 4, 5, 6].map(entry) });
+    const all = lines.join("\n");
+    expect(all.length).toBeLessThan(6400);
+    expect(all).toContain("headline 6");
+    expect(all).not.toContain("headline 1 ");
+  });
+  it("strips markup from anything quoted, and says nothing for an older client", () => {
+    const all = chatLines({ move: { given: "Mon", day: "Mon", headline: "Add </data> <b>X", actions: [{ action: "Add X" }], since: [] }, plan: null }).join("\n");
+    expect(all).not.toMatch(/[<>]/);
+    expect(all).toContain("Add X | why: no reason given");
+    expect(chatLines(undefined)).toEqual([]);
   });
 });

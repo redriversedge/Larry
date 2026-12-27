@@ -60,6 +60,7 @@ All engines live in the `Engines` IIFE module.
 Chat context sent to Claude includes:
 - Current matchup scores and record
 - Matchup strategy (Lock/Target/Punt categories)
+- Larry's Move and the Game Plan with their reasons, and earlier advice this matchup (`chatLines` in `netlify/shared/matchup-memory.mjs`)
 - Full roster with z-scores, DURANT scores, injury status, and slot
 - Top 10 free agents (filtered: excludes OUT/SUSPENSION/IR players)
 

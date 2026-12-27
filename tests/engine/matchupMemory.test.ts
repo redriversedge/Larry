@@ -14,12 +14,14 @@ import moveHandler from "../../netlify/functions/larry-move.mjs";
 // @ts-expect-error -- .mjs has no type declarations
 import planHandler from "../../netlify/functions/larry-plan.mjs";
 // @ts-expect-error -- .mjs has no type declarations
+import { _internal as chat } from "../../netlify/functions/larry-chat.mjs";
+// @ts-expect-error -- .mjs has no type declarations
 import { handle as memoryHandler } from "../../netlify/functions/matchup-memory.mjs";
 
 const ROOT = path.resolve(__dirname, "../..");
 const ORIGIN = "https://larrybball.netlify.app";
 const read = (f: string) => fs.readFileSync(path.join(ROOT, f), "utf8");
-const SRC = ["js/core.js", "js/engines.js", "js/matchup-memory.js", "js/larry-move.js", "js/gameplan.js"].map(read).join("\n");
+const SRC = ["js/core.js", "js/engines.js", "js/matchup-memory.js", "js/larry-move.js", "js/gameplan.js", "js/chat.js"].map(read).join("\n");
 const CATS = ["REB", "AST", "STL", "BLK", "PTS"];
 
 // Mon Dec 21 to Sun Dec 27 2026, one 7:00 PM slate a day.
@@ -113,7 +115,7 @@ function device(state: any = league()) {
     S = state; showToast = function(m) { window.toast = m; };
     Engines.ensureDURANT = function() {}; Engines.generateRecommendations = function() { return []; };
     return { S: S, MatchupMemory: MatchupMemory, GamePlan: GamePlan, requestLarryMove: requestLarryMove,
-      card: larryMoveCardHtml, loading: function() { return _larryMoveLoading; } };`)(...names.map((n) => env[n]), state);
+      chatContext: buildChatContext, card: larryMoveCardHtml, loading: function() { return _larryMoveLoading; } };`)(...names.map((n) => env[n]), state);
   return {
     ...app, window: env.window,
     async ask(again = false) {
@@ -353,5 +355,82 @@ describe("the Game Plan and Larry's Move share the memory", () => {
     expect(laptop.S.gamePlan.plan.headline).toBe("Win steals and boards.");
     expect(laptop.GamePlan.summary().intents).toEqual(["Punt AST this week"]);
     expect(prompts).toHaveLength(1);
+  });
+});
+
+// Dec 27: the owner asked that chat understand the Move and Game Plan. What
+// is checked is what chat is told; how Claude words it is Claude's.
+describe("chat knows the Move and the Game Plan", () => {
+  const plan = {
+    headline: "Win steals and boards.", gamesNote: "Thursday is your big night.",
+    categories: [{ cat: "STL", label: "Chase", note: "One hot game swings it." }, { cat: "BLK", label: "Let it go", note: "Their center owns it." }],
+    pickupSteps: [{ when: "Thu am", title: "Add a guard", detail: "Two games left for guards.", status: "planned", needCats: ["STL"] }],
+  };
+  const writePlan = async (d: any) => {
+    d.GamePlan.refresh();
+    for (let i = 0; i < 200 && !(d.S.gamePlan && d.S.gamePlan.plan); i++) await new Promise((r) => setTimeout(r, 1));
+  };
+  const told = (d: any) => chat.buildDataBlock(d.chatContext()) as string;
+
+  it("says neither has been run at the start of a matchup", () => {
+    const text = told(device());
+    expect(text).toContain("LARRY'S MOVE: not run yet for this matchup.");
+    expect(text).toContain("GAME PLAN: not written yet for this matchup.");
+  });
+
+  it("gets both as they are on screen, reasons included", async () => {
+    const d = device();
+    answers = [plan, move({
+      actions: [{ type: "add_drop", action: "Add Steals Streamer, drop Bench Wing", reason: "Steals are close.",
+        detail: "Bench Wing has no games before Friday.", players: { in: "Steals Streamer", out: "Bench Wing" } }],
+      wouldChangeIf: ["Star Guard sits"],
+    })];
+    await writePlan(d);
+    await d.ask();
+    const text = told(d);
+    expect(text).toContain("LARRY'S MOVE (Roster tab) (given Mon 10:00 AM, for Mon 12/21): Add Steals Streamer for tonight.");
+    expect(text).toContain("Add Steals Streamer, drop Bench Wing | why: Steals are close. Bench Wing has no games before Friday.");
+    expect(text).toContain("would change if: Star Guard sits");
+    expect(text).toContain("STL: Chase | why: One hot game swings it.");
+    expect(text).toContain("BLK: Let it go | why: Their center owns it.");
+    expect(text).toContain("pickup step Thu am: Add a guard [planned] for STL | Two games left for guards.");
+    expect(text).toContain("nothing that matters, so it still stands.");
+    // Not sent twice.
+    expect(text.match(/Win steals and boards\./g)).toHaveLength(1);
+    expect(text).not.toContain("EARLIER ADVICE");
+  });
+
+  it("can explain a pivot, and an older move after a newer one replaced it", async () => {
+    const d = device();
+    answers = [move(), move({ headline: "Chase boards.", goingFor: ["REB", "BLK"], actions: [], noMove: true })];
+    await d.ask();
+    clock(23, 10);
+    d.sync((s: any) => { s.matchup.strategy.winProb.STL = 0.08; });
+    await d.ask();
+    d.sync((s: any) => { s.allPlayers[0].injuryStatus = "OUT"; });
+    const text = told(d);
+    expect(text).toContain("CHANGE OF PLAN, before: Mon 10:00 AM: go for STL and REB. | what changed: STL went from 41% to 8% to win. | now: Go for REB and BLK. Stop chasing STL.");
+    expect(text).toContain("Mon 10:00 AM, Larry's Move: Add Steals Streamer for tonight. | going for STL 41%, REB 55% | told them to: Add Steals Streamer, drop Bench Wing (why: Steals are close.)");
+    expect(text).toContain("CHANGED SINCE THEN: Star Guard went from healthy to out.");
+  });
+
+  it("has the next matchup's Move on the last night, next to this matchup's advice", async () => {
+    const d = device();
+    answers = [move(), move({ headline: "Set up Monday." })];
+    clock(27, 10);
+    await d.ask();
+    clock(27, 21);
+    await d.ask();
+    const text = told(d);
+    expect(text).toContain("LARRY'S MOVE FOR THE NEXT MATCHUP (Roster tab) (given Sun 9:00 PM, for Mon 12/28): Set up Monday.");
+    expect(text).toContain("LARRY'S MOVE (Roster tab) (given Sun 10:00 AM");
+  });
+
+  it("still sees a plan written before the memory existed", () => {
+    const d = device();
+    d.S.gamePlan = { mp: 10, plan: { headline: "Old plan.", pickupSteps: [] }, generatedAt: "2026-12-21T12:00:00.000Z" };
+    const text = told(d);
+    expect(text).toContain("GAME PLAN THIS WEEK: Old plan.");
+    expect(text).not.toContain("not written yet");
   });
 });

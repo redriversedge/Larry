@@ -74,6 +74,86 @@ export function memoryLines(mem) {
   return lines;
 }
 
+// A memory for chat is capped here. The Move and Game Plan come first, so what
+// gets cut is the oldest of the earlier advice.
+const CHAT_CHARS = 6000;
+
+function pivotText(p) {
+  if (!p || typeof p !== 'object' || !p.now) return '';
+  return 'before: ' + text(p.before, 200) + ' | what changed: ' + text(p.changed, 240) + ' | now: ' + text(p.now, 200);
+}
+
+function sinceText(list) {
+  const s = changed({ changed: list });
+  return '  CHANGED SINCE THEN: ' + (s.length ? s.join(' ') : 'nothing that matters, so it still stands.');
+}
+
+function moveLines(title, m) {
+  const lines = [title + ' (given ' + text(m.given, 24) + ', for ' + text(m.day, 12) + '): ' + text(m.headline, 200)];
+  (Array.isArray(m.actions) ? m.actions : []).slice(0, 3).forEach((a) => {
+    if (!a || typeof a !== 'object') return;
+    lines.push('  - ' + text(a.action, 200) + ' | why: ' + (text(a.reason, 300) || 'no reason given') +
+      (a.detail ? ' ' + text(a.detail, 320) : ''));
+  });
+  const going = catList(m.goingFor);
+  if (going.length) lines.push('  going for: ' + going.join(', '));
+  if (m.read) lines.push('  how the matchup looked: ' + text(m.read, 300));
+  const notes = (v) => (Array.isArray(v) ? v : []).slice(0, 2).map((s) => text(s, 160)).filter(Boolean).join('; ');
+  if (notes(m.risks)) lines.push('  risks: ' + notes(m.risks));
+  if (notes(m.wouldChangeIf)) lines.push('  would change if: ' + notes(m.wouldChangeIf));
+  if (pivotText(m.pivot)) lines.push('  CHANGE OF PLAN, ' + pivotText(m.pivot));
+  lines.push(sinceText(m.since));
+  return lines;
+}
+
+function planLines(p) {
+  const lines = ['GAME PLAN (Matchup tab, written ' + text(p.given, 24) + '): ' + text(p.headline, 220)];
+  (Array.isArray(p.categories) ? p.categories : []).slice(0, 9).forEach((c) => {
+    if (c && c.cat) lines.push('  ' + text(c.cat, 4) + ': ' + text(c.label, 16) + (c.note ? ' | why: ' + text(c.note, 160) : ''));
+  });
+  (Array.isArray(p.steps) ? p.steps : []).slice(0, 6).forEach((s) => {
+    if (!s || typeof s !== 'object') return;
+    const need = catList(s.needCats, 5).join('/');
+    lines.push('  pickup step ' + text(s.when, 20) + ': ' + text(s.title, 120) + ' [' + text(s.status, 10) + ']' +
+      (need ? ' for ' + need : '') + (s.detail ? ' | ' + text(s.detail, 240) : '') + (s.waitNote ? ' | ' + text(s.waitNote, 160) : ''));
+  });
+  [p.gamesNote, p.categoriesNote].forEach((n) => { if (n) lines.push('  ' + text(n, 260)); });
+  if (pivotText(p.pivot)) lines.push('  CHANGE OF PLAN, ' + pivotText(p.pivot));
+  lines.push(sinceText(p.since));
+  return lines;
+}
+
+// What chat is told: the Move and Game Plan on screen with the reasons they
+// gave, then the advice before them. Nothing for a client too old to send it.
+//   planHeadline  set when a plan is on screen that predates the memory
+export function chatLines(mem, planHeadline) {
+  if (!mem || typeof mem !== 'object') return [];
+  let lines = [];
+  if (mem.nextMove) lines = lines.concat(moveLines("LARRY'S MOVE FOR THE NEXT MATCHUP (Roster tab)", mem.nextMove));
+  lines = lines.concat(mem.move ? moveLines("LARRY'S MOVE (Roster tab)", mem.move)
+    : ["LARRY'S MOVE: not run yet for this matchup."]);
+  if (mem.plan) lines = lines.concat(planLines(mem.plan));
+  else if (!planHeadline) lines.push('GAME PLAN: not written yet for this matchup.');
+
+  let left = CHAT_CHARS - lines.join('\n').length;
+  const kept = [];
+  (Array.isArray(mem.earlier) ? mem.earlier : []).slice(-6).reverse().forEach((e) => {
+    if (!e || typeof e !== 'object') return;
+    const cats = (v) => catList(v).map((c) => c + (pct(e.win, c) === null ? '' : ' ' + pct(e.win, c) + '%')).join(', ');
+    const why = Array.isArray(e.why) ? e.why : [];
+    const did = (Array.isArray(e.did) ? e.did : []).slice(0, 3)
+      .map((s, i) => text(s, 120) + (why[i] ? ' (why: ' + text(why[i], 200) + ')' : '')).filter(Boolean).join('; ');
+    const line = '  ' + text(e.when, 24) + ', ' + (e.from === 'plan' ? 'Game Plan' : "Larry's Move") + ': ' + text(e.headline, 200) +
+      (cats(e.goingFor) ? ' | going for ' + cats(e.goingFor) : '') + (cats(e.lettingGo) ? ' | letting go ' + cats(e.lettingGo) : '') +
+      (did ? ' | told them to: ' + did : '') + (pivotText(e.pivot) ? ' | change of plan, ' + pivotText(e.pivot) : '');
+    left -= line.length;
+    if (left > 0) kept.unshift(line);
+  });
+  if (kept.length) lines.push('EARLIER ADVICE THIS MATCHUP (oldest first; % is the chance to win it then):', ...kept);
+  if (mem.gamesOn === true) lines.push('GAMES ARE STILL BEING PLAYED: win % leaves out what tonight\'s players have yet to add, so it reads low or high until they finish.');
+  return lines;
+}
+
 // Added to the Move and Game Plan prompts when there is earlier advice.
 export const MEMORY_RULES = `YOUR EARLIER ADVICE. You already said what is listed under EARLIER ADVICE THIS MATCHUP, and this manager remembers it. Work out the advice exactly as you normally would, then square it with what you said:
 - Build on it. If nothing under WHAT CHANGED and nothing in the numbers supports a switch, stay with the same categories and players.

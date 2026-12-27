@@ -230,6 +230,8 @@ var MatchupMemory = (function() {
       from: 'move', headline: result.headline || '',
       goingFor: result.goingFor || [], lettingGo: [],
       did: (result.actions || []).map(function(a) { return a.action; }).slice(0, 3),
+      // Kept so chat can still say why on Thursday about a move from Monday.
+      why: (result.actions || []).map(function(a) { return String(a.reason || '').slice(0, 200); }).slice(0, 3),
       pivot: result.pivot || null, win: snap.facts.win
     });
     rec.move = { at: rec.at, syncedAt: (S.espn && S.espn.lastSync) || '', facts: snap.facts, result: result };
@@ -293,9 +295,7 @@ var MatchupMemory = (function() {
     if (!rec || !rec.log.length) return null;
     var move = rec.move, plan = rec.plan;
     var since = [];
-    if (asking === 'move' && move) since = changes(move.facts, move.result);
-    else if (asking === 'plan' && plan && plan.facts) since = changes(plan.facts);
-    else if (move && (!plan || !plan.facts || move.at > plan.generatedAt)) since = changes(move.facts, move.result);
+    if (move && (asking === 'move' || !plan || !plan.facts)) since = changes(move.facts, move.result);
     else if (plan && plan.facts) since = changes(plan.facts);
     return {
       advice: rec.log.slice(-5).map(function(e) {
@@ -306,6 +306,56 @@ var MatchupMemory = (function() {
         };
       }),
       changed: since.map(function(c) { return c.text; }).slice(0, 10),
+      gamesOn: gamesOn()
+    };
+  }
+
+  // ---------- chat ----------
+  function texts(list) { return list.map(function(c) { return c.text; }).slice(0, 8); }
+
+  function moveForChat(rec) {
+    var m = rec && rec.move, r = m && m.result;
+    if (!r) return null;
+    return {
+      given: whenLabel(m.at), day: shortDayLabel(m.facts.planDate), headline: r.headline,
+      actions: (r.actions || []).map(function(a) { return { action: a.action, reason: a.reason, detail: a.detail }; }),
+      read: (r.matchupRead || {}).summary || '', goingFor: r.goingFor || [],
+      risks: r.risks || [], wouldChangeIf: r.wouldChangeIf || [], pivot: r.pivot || null,
+      since: texts(changes(m.facts, r))
+    };
+  }
+
+  function planForChat(rec) {
+    var g = rec && rec.plan, p = g && g.plan;
+    if (!p) return null;
+    return {
+      given: whenLabel(g.generatedAt), headline: p.headline, gamesNote: p.gamesNote,
+      categories: p.categories || [], categoriesNote: p.categoriesNote,
+      steps: (p.pickupSteps || []).map(function(s) {
+        return { when: s.when, title: s.title, detail: s.detail, status: s.status, needCats: s.needCats, waitNote: s.waitNote };
+      }),
+      pivot: p.pivot || null, since: g.facts ? texts(changes(g.facts)) : []
+    };
+  }
+
+  // Chat is the same Larry, so it gets the Move and Game Plan the owner is
+  // looking at, with the reasons given, and not only their headlines. A null
+  // move or plan means it has not been run for this matchup, and chat says so.
+  function forChat() {
+    var key = keyFor(false);
+    if (!key) return null;
+    var rec = get(key);
+    var shown = [rec && rec.move && 'move:' + rec.move.at, rec && rec.plan && 'plan:' + rec.plan.generatedAt];
+    return {
+      move: moveForChat(rec),
+      plan: planForChat(rec),
+      // On the last night the card has moved on to the next matchup.
+      nextMove: matchupPhase().nextMatchup ? moveForChat(get(keyFor(true))) : null,
+      earlier: (rec ? rec.log : []).filter(function(e) { return shown.indexOf(e.from + ':' + e.at) < 0; })
+        .slice(-6).map(function(e) {
+          return { when: whenLabel(e.at), from: e.from, headline: e.headline, goingFor: e.goingFor,
+            lettingGo: e.lettingGo, did: e.did, why: e.why || [], win: e.win || null, pivot: e.pivot };
+        }),
       gamesOn: gamesOn()
     };
   }
@@ -420,7 +470,7 @@ var MatchupMemory = (function() {
   return {
     keyFor: keyFor, snapshot: snapshot, saveMove: saveMove, savePlan: savePlan, saveCalls: saveCalls,
     lastMove: lastMove, moveChanges: moveChanges, planChanges: planChanges,
-    forPrompt: forPrompt, pivotHtml: pivotHtml, historyHtml: historyHtml,
+    forPrompt: forPrompt, forChat: forChat, pivotHtml: pivotHtml, historyHtml: historyHtml,
     pull: pull, afterSync: afterSync,
     _internal: { facts: facts, changes: changes, adopt: adopt, get: get, gamesOn: gamesOn }
   };
