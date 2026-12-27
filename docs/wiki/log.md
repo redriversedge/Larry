@@ -23,3 +23,6 @@ Added widget.md for GET /api/widget (matchup score, saved Move, injuries). Linke
 
 ## [2026-12-26] update | League links
 Added league-links.md for personal links (league pass). Updated widget, functions, state, decisions and open-work, and corrected lines that still called PR #1 open.
+
+## [2026-12-27] update | Matchup memory
+Added matchup-memory.md: Larry keeps his earlier advice for each matchup and explains a change of plan. Updated larrys-move, game-plan, chat, functions, decisions and open-work.

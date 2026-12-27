@@ -1012,6 +1012,7 @@ function disconnectEspn() {
   S.allPlayers = [];
   S.freeAgents = [];
   S.analysisCache = initState().analysisCache;
+  S.matchupMemory = {};
   S.setupComplete = false;
   _setupStep = 1;
   _wizardData = { leagueId: '', espnS2: '', swid: '' };

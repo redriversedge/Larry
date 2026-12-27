@@ -3,13 +3,15 @@
 // One answer to "what should I do today to win this matchup".
 //
 // Never calls the API on render. The card only fetches when the user taps
-// the button or Refresh, and the result is cached in S.analysisCache keyed
-// on the sync time, the local date, and a hash of the payload. Rendering
-// an LLM call would bill on every tab switch.
+// the button or Refresh, and only when something that matters has changed
+// since the last answer (js/matchup-memory.js). Rendering an LLM call would
+// bill on every tab switch.
 // ============================================================
 
 var _larryMoveLoading = false;
 var _larryMoveError = '';
+// When a tap found nothing new, so the card can say the advice still stands.
+var _larryMoveCheckedAt = null;
 
 // Cheap non-cryptographic hash. Only needs to change when the payload does.
 function larryMoveHash(obj) {
@@ -22,28 +24,19 @@ function larryMoveHash(obj) {
   return String(h >>> 0) + '-' + str.length;
 }
 
-function larryMoveCache() {
-  S.analysisCache = S.analysisCache || {};
-  return S.analysisCache.larryMove || null;
-}
+// The last answer, from the matchup's memory (js/matchup-memory.js). It
+// stands until something that matters changes: a new sync alone does not,
+// or the advice would be rewritten from scratch every two minutes.
+function larryMovePlansNext() { return matchupPhase().nextMatchup; }
 
-// A cached answer is good for today, from this sync, for this payload.
-// "Today" is computed from local date, not toISOString, or the card would
-// roll over at the wrong hour for anyone west of UTC.
-function larryMoveCacheValid(payloadHash) {
-  var c = larryMoveCache();
-  if (!c || !c.result) return false;
-  if (c.syncedAt !== (S.espn && S.espn.lastSync)) return false;
-  if (c.dateLocal !== localDateStr(new Date())) return false;
-  if (payloadHash && c.payloadHash !== payloadHash) return false;
-  return true;
+function larryMoveCache() {
+  var m = MatchupMemory.lastMove(larryMovePlansNext());
+  return m ? { result: m.result, syncedAt: m.syncedAt } : null;
 }
 
 // Stale means: we have an answer, but something changed under it.
 function larryMoveIsStale() {
-  var c = larryMoveCache();
-  if (!c || !c.result) return false;
-  return !larryMoveCacheValid(null);
+  return MatchupMemory.moveChanges(larryMovePlansNext()).length > 0;
 }
 
 function larryMovePlayer(p, includeOwnership) {
@@ -419,6 +412,8 @@ function buildLarryMovePayload() {
     plan: larryMovePlan(),
     // The week's Game Plan (Matchup tab), so today's move is its next step.
     gamePlan: (typeof GamePlan !== 'undefined') ? GamePlan.summary() : null,
+    // What Larry already said this matchup and what changed since.
+    memory: MatchupMemory.forPrompt('move', larryMovePlansNext()),
     myRoster: myPlayers.map(function(p) { return larryMovePlayer(p, false); }),
     // Capped to keep the prompt near 6k tokens.
     freeAgents: freeAgents.slice(0, 15).map(function(p) { return larryMovePlayer(p, true); }),
@@ -440,61 +435,57 @@ function buildLarryMovePayload() {
   };
 }
 
-function requestLarryMove(force) {
+// again: true asks for a new answer even though nothing has changed.
+function requestLarryMove(again) {
   if (_larryMoveLoading) return;
+  _larryMoveError = '';
+  _larryMoveCheckedAt = null;
   // Pre-draft there is no roster to advise on. Previously this still made
   // the API call and Larry answered "roster data isn't showing", which
   // reads like a bug rather than the expected state.
   if (larryMoveIsPreDraft()) {
-    _larryMoveError = '';
     renderLarryMoveCard();
     return;
   }
-  var payload;
-  try {
-    payload = buildLarryMovePayload();
-  } catch (e) {
-    _larryMoveError = 'Could not read your roster: ' + e.message;
-    renderLarryMoveCard();
-    return;
-  }
-  // The clock is in the payload for the prompt, but a new minute is not new
-  // data: hash without it so a re-tap uses the cached answer.
-  var hash = larryMoveHash(Object.assign({}, payload, {
-    timing: Object.assign({}, payload.timing, { now: '' })
-  }));
-  payload.payloadHash = hash;
-
-  if (!force && larryMoveCacheValid(hash)) {
-    renderLarryMoveCard();
-    return;
-  }
-
   _larryMoveLoading = true;
-  _larryMoveError = '';
-  renderLarryMoveCard();
-
-  // One automatic retry for a transient upstream failure (the server caches
-  // by payloadHash, so a retry after a slow success is free).
   _larryMoveStatus = '';
-  postLarryMoveRounds(payload).then(function(data) {
-    if (!data || !data.move) throw new Error('Larry did not return an answer.');
-    S.analysisCache = S.analysisCache || {};
-    S.analysisCache.larryMove = {
-      syncedAt: (S.espn && S.espn.lastSync) || '',
-      generatedAt: new Date().toISOString(),
-      dateLocal: localDateStr(new Date()),
-      payloadHash: hash,
-      result: data.move
-    };
-    // A fresh answer always opens, even if the last one was collapsed.
-    if (S.prefs && S.prefs.collapsedSections) S.prefs.collapsedSections.larryMoveCard = false;
-    autosave();
+  renderLarryMoveCard();
+  // Another device may have the advice already.
+  MatchupMemory.pull(larryMovePlansNext(), 60 * 1000).then(function() {
+    if (!again && larryMoveCache() && !larryMoveIsStale()) {
+      _larryMoveCheckedAt = new Date();
+      return null;
+    }
+    return askLarryMove(again);
   }).catch(function(e) {
     _larryMoveError = e.message || 'Something went wrong.';
   }).then(function() {
     _larryMoveLoading = false;
+    // The answer always opens, even if the last one was collapsed.
+    if (!_larryMoveError && S.prefs && S.prefs.collapsedSections) S.prefs.collapsedSections.larryMoveCard = false;
+    autosave();
     renderLarryMoveCard();
+  });
+}
+
+function askLarryMove(again) {
+  var payload, snap;
+  try {
+    payload = buildLarryMovePayload();
+    snap = MatchupMemory.snapshot('move', payload.timing.planIsNextMatchup);
+  } catch (e) {
+    return Promise.reject(new Error('Could not read your roster: ' + e.message));
+  }
+  // The server replays its answer for a hash it has seen, which is what a
+  // retry wants and an "ask again" does not. The clock is left out: a new
+  // minute is not new data.
+  payload.payloadHash = larryMoveHash(Object.assign({}, payload, {
+    timing: Object.assign({}, payload.timing, { now: '' }),
+    again: again ? Date.now() : 0
+  }));
+  return postLarryMoveRounds(payload).then(function(data) {
+    if (!data || !data.move) throw new Error('Larry did not return an answer.');
+    MatchupMemory.saveMove(data.move, snap);
   });
 }
 
@@ -623,13 +614,14 @@ function larryMoveCardHtml() {
       '<p class="text-sm">' + esc(_larryMoveError) + '</p>' +
       larryMoveFallbackHtml() +
       '<button class="btn btn-primary" style="min-height:44px;margin-top:8px" ' +
-      'onclick="requestLarryMove(true)">Try again</button></div></div>';
+      'onclick="requestLarryMove(false)">Try again</button></div></div>';
   }
 
   var cache = larryMoveCache();
   if (!cache || !cache.result) return renderLarryMoveButton();
   var m = cache.result;
-  var stale = larryMoveIsStale();
+  var changed = MatchupMemory.moveChanges(larryMovePlansNext());
+  var stale = changed.length > 0;
 
   // The whole answer collapses to its header and headline once read, so it
   // does not push the roster down the page for the rest of the day.
@@ -639,7 +631,7 @@ function larryMoveCardHtml() {
     'aria-expanded="' + (collapsed ? 'false' : 'true') + '" ' +
     'onclick="toggleLarryMoveCard()">' +
     '<span>Larry\'s Move' +
-    (stale ? ' <span class="text-xs muted">(data changed)</span>' : '') + '</span>' +
+    (stale ? ' <span class="text-xs muted">(something changed)</span>' : '') + '</span>' +
     '<span class="larry-move-chevron" aria-hidden="true">' + (collapsed ? '\u25B8' : '\u25BE') + '</span></button>';
   if (collapsed) {
     html += '<div style="padding:4px 12px 12px;cursor:pointer" onclick="toggleLarryMoveCard()">' +
@@ -648,7 +640,15 @@ function larryMoveCardHtml() {
   }
   html += '<div style="padding:12px">';
 
+  if (stale) {
+    html += '<div class="mm-changed"><strong>Since this advice:</strong> ' +
+      changed.slice(0, 4).map(function(c) { return esc(c.text); }).join(' ') + '</div>';
+  }
   html += '<p style="font-size:1rem;font-weight:600;margin:0 0 10px">' + esc(m.headline) + '</p>';
+  html += MatchupMemory.pivotHtml(m.pivot);
+  if (m.goingFor && m.goingFor.length) {
+    html += '<p class="text-xs muted" style="margin:0 0 10px">Going for: ' + esc(m.goingFor.join(', ')) + '</p>';
+  }
 
   if (!m.noMove && m.actions && m.actions.length) {
     html += '<div class="larry-move-actions">';
@@ -706,6 +706,8 @@ function larryMoveCardHtml() {
       html += '<p class="text-xs muted">Pickups: ' + esc(du.acquisitions) + '</p>';
     }
     html += '<p class="text-xs muted">Confidence: ' + esc(m.confidence || 'medium') + '</p>';
+    var earlier = MatchupMemory.historyHtml('move', larryMovePlansNext());
+    if (earlier) html += '<p><strong>Also said this matchup</strong></p>' + earlier;
     html += '</div>';
   }
   html += '</div>';
@@ -715,7 +717,12 @@ function larryMoveCardHtml() {
   html += '<span>Based on sync at ' +
     esc(cache.syncedAt ? new Date(cache.syncedAt).toLocaleTimeString() : 'unknown') + '</span>';
   html += '<button class="btn btn-sm btn-secondary" style="min-height:44px" ' +
-    'onclick="requestLarryMove(true)">Refresh</button>';
+    'onclick="requestLarryMove(false)">' + (stale ? 'Update the advice' : 'Check again') + '</button>';
+  if (_larryMoveCheckedAt && !stale) {
+    html += '<span>Checked ' + esc(_larryMoveCheckedAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })) +
+      '. Nothing that matters has changed, so this still stands.</span>' +
+      '<button class="btn btn-sm btn-secondary" style="min-height:44px" onclick="requestLarryMove(true)">Ask again anyway</button>';
+  }
   html += '</div>';
 
   html += '</div></div>';

@@ -1,6 +1,6 @@
 # Netlify functions, models and limits
 
-Last checked: 2026-12-16. Sources: `netlify/functions/`, `netlify/shared/`, `docs/FUNCTIONS.md`.
+Last checked: 2026-12-27. Sources: `netlify/functions/`, `netlify/shared/`, `docs/FUNCTIONS.md`.
 
 | Function | Job |
 | --- | --- |
@@ -10,6 +10,7 @@ Last checked: 2026-12-16. Sources: `netlify/functions/`, `netlify/shared/`, `doc
 | `larry-chat.mjs` | Larry chat (streams) |
 | `larry-move.mjs` | Larry's Move (streams, forced tool, validated) |
 | `larry-plan.mjs` | Game Plan (streams, forced tool) |
+| `matchup-memory.mjs` | [Matchup memory](matchup-memory.md) for a person's other devices. No Claude call |
 | `recommend-explain.ts` | Two-sentence pickup reason |
 
 - **Models** come from env vars (`ANTHROPIC_MODEL`, `ANTHROPIC_MOVE_MODEL`, `ANTHROPIC_PLAN_MODEL`) with a current default. Never pin a model id in code.

@@ -14,6 +14,7 @@ Moved out of CLAUDE.md in November 2026. The rules that must never break are sti
   - A timeout is a **504** with "Larry took too long on that one. Tap retry.", not a 500. The status is chosen before the first frame goes out, which is why the function waits for the first event from Claude before committing to a 200.
 - `larry-plan.mjs` -- Game Plan. Same trust model, forced `report_plan`, NDJSON `{"plan":...}`, model from `ANTHROPIC_PLAN_MODEL` then `ANTHROPIC_MODEL`.
 - `larry-move.mjs` -- Larry's Move. Same trust model, plus a forced `report_move` tool and server-side validation of the result before the client renders it. Streams NDJSON (see below).
+- `matchup-memory.mjs` -- `POST /api/matchup-memory`, one person's copy of what Larry said this matchup, for their other devices. No Claude call. See `docs/wiki/matchup-memory.md`.
 - `larry-widget.mjs` -- `GET /api/widget`, the iPhone Home Screen widget's feed: the current matchup by category (each side's total, the leader, close ones flagged), the owner's injured players with ESPN's latest news line, and the last Larry's Move. Read-only, no Claude call.
   - **ESPN cookies on the server.** It uses the login saved for league links first, when that is for the same league, and falls back to the environment variables below. The widget runs outside the browser and can carry no cookie, key or token, so this function reads ONE league with cookies the owner sets as Netlify environment variables: `LARRY_WIDGET_LEAGUE_ID` (required; the endpoint answers 503 without it), `LARRY_WIDGET_ESPN_S2` and `LARRY_WIDGET_SWID` (private league; SWID also finds the owner's team), optional `LARRY_WIDGET_TEAM_ID` and `LARRY_WIDGET_SEASON`. Settings, iPhone Widget, "Copy widget setup" copies those lines. Everyone who pastes their own cookies still keeps them on the device only.
   - **Public by design.** Anyone with the address sees what the widget shows. Return nothing else from the league.
@@ -59,6 +60,7 @@ All engines live in the `Engines` IIFE module.
 Chat context sent to Claude includes:
 - Current matchup scores and record
 - Matchup strategy (Lock/Target/Punt categories)
+- Larry's Move and the Game Plan with their reasons, and earlier advice this matchup (`chatLines` in `netlify/shared/matchup-memory.mjs`)
 - Full roster with z-scores, DURANT scores, injury status, and slot
 - Top 10 free agents (filtered: excludes OUT/SUSPENSION/IR players)
 

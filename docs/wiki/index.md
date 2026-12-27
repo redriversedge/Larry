@@ -16,6 +16,7 @@ Last full pass: 2026-12-16, against `main` at 64d56d6 plus the open setup PR (#1
 | [rankings.md](rankings.md) | Larry rank (DURANT v2), preseason board v3, rest-of-season value, backtest gates |
 | [larrys-move.md](larrys-move.md) | The Larry's Move card: planning, model call, validation, caching |
 | [game-plan.md](game-plan.md) | Game Plan on the Matchup tab and pickup Targets |
+| [matchup-memory.md](matchup-memory.md) | What Larry already said this matchup, and how a change of plan is explained |
 | [widget.md](widget.md) | The iPhone widget feed at /api/widget |
 | [league-links.md](league-links.md) | Opening Larry from a personal link, and the saved ESPN login behind it |
 | [chat.md](chat.md) | Larry chat, its app tools, streaming rules |

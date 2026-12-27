@@ -261,6 +261,9 @@ function buildChatContext() {
     clock: (function() { var ph = matchupPhase(); return { now: ph.nowLabel, phase: ph.phase, planDay: shortDayLabel(ph.planDate), nextMatchup: ph.nextMatchup }; })(),
     pickups: pickupAllowance(),
     gamePlan: (typeof GamePlan !== 'undefined') ? GamePlan.summary() : null,
+    // The Move and Game Plan themselves, with their reasons, and what Larry
+    // said before them this matchup.
+    memory: (typeof MatchupMemory !== 'undefined') ? MatchupMemory.forChat() : null,
     matchupEnds: win.endStr ? shortDayLabel(win.endStr) : '',
     matchup: {
       opponent: S.matchup.opponentName,

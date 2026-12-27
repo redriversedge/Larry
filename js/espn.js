@@ -1155,6 +1155,7 @@ var ESPNSync = (function() {
         updateSyncIndicator('connected');
         render();
         if (typeof LeagueLinks !== 'undefined') LeagueLinks.afterSync();
+        if (typeof MatchupMemory !== 'undefined') MatchupMemory.afterSync();
       }
     } catch (e) {
       addSyncLog('error', e.message);

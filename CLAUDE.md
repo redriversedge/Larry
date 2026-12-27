@@ -30,6 +30,7 @@ js/engines.js           -- Analysis engines (docs/FUNCTIONS.md)
 js/tabs.js              -- All 5 tab renderers + League sub-pages
 js/draft.js             -- Draft Room: mock drafts vs AI managers
 js/chat.js, chat-tools.js   -- Larry chat and the app tools it can call
+js/matchup-memory.js    -- What Larry already said this matchup, and what changed since
 js/larry-move.js        -- Larry's Move card
 js/gameplan.js          -- Game Plan (Matchup tab)
 js/reports.js           -- League reports
@@ -42,6 +43,8 @@ netlify/functions/larry-chat.mjs       -- Chat (streams)
 netlify/functions/larry-move.mjs       -- Larry's Move (streams)
 netlify/functions/larry-plan.mjs       -- Game Plan (streams)
 netlify/functions/recommend-explain.ts -- Two-sentence pickup rationale
+netlify/functions/matchup-memory.mjs   -- Matchup memory for a person's other devices
+netlify/shared/matchup-memory.mjs -- Memory lines for the prompts, pivots, record merging
 netlify/shared/app-tools.mjs   -- Tool schemas and turn validation for chat and Move
 netlify/shared/daily-cap.mjs   -- Daily request caps in Netlify Blobs
 netlify/shared/league-pass.mjs -- League links: encryption, storage, the link cookie

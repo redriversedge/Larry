@@ -48,6 +48,7 @@
 
 import { CHAT_TOOLS, TOOL_NAMES, normalizeAppToolTurns, trimToolResults } from '../shared/app-tools.mjs';
 import { checkDailyCap, DAILY_CAP_MESSAGE } from '../shared/daily-cap.mjs';
+import { chatLines } from '../shared/matchup-memory.mjs';
 
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5';
 
@@ -306,7 +307,11 @@ function buildDataBlock(ctx) {
     lines.push('PICKUPS THIS MATCHUP: ' + num(c.pickups.used, 0) + ' used of ' +
       (Number(c.pickups.limit) >= 0 ? num(c.pickups.limit, 0) + ' (' + num(c.pickups.left, 0) + ' left)' : 'unlimited'));
   }
-  gamePlanLines(c.gamePlan).forEach((l) => lines.push(l));
+  // The memory carries the whole Game Plan, so the short form is only for a
+  // plan the memory does not have. The owner's own calls always go.
+  const gp = c.gamePlan && typeof c.gamePlan === 'object' ? c.gamePlan : {};
+  gamePlanLines(c.memory && c.memory.plan ? { intents: gp.intents } : gp).forEach((l) => lines.push(l));
+  chatLines(c.memory, gp.headline).forEach((l) => lines.push(l));
   if (c.pickupStartsOn) {
     lines.push('PICKUP TIMING: a player added right now first counts on ' + clean(c.pickupStartsOn, 12) +
       (c.pickupStartsToday ? '.' : ', because today\'s first game has tipped and this league does not add players to today\'s lineup after that.'));
@@ -397,7 +402,11 @@ MATCHUP RULES
 - For a pickup, count only the days in his "plays" list. Those already respect PICKUP TIMING: a free agent whose only game is today after the first tip is worth nothing this matchup and will not appear with that day.
 - When the manager asks for a specific day, recommend only players whose "plays" list includes that day, and name the day.
 - Read CLOCK. Once today's games have started, today is done for pickups: advise for the next day a move can affect, because free agents go first come, first served. Never suggest more adds than PICKUPS THIS MATCHUP has left.
-- When GAME PLAN THIS WEEK is present, answer in light of it: the owner can see it on the Matchup tab. If you suggest departing from it, say so. Always follow OWNER'S CALLS.
+- LARRY'S MOVE and the GAME PLAN are your own advice. The manager is looking at them, and you are the same Larry who gave them. Always follow OWNER'S CALLS.
+- When asked why you said something (add or drop someone, go for or stop chasing a category), answer from LARRY'S MOVE, the GAME PLAN and EARLIER ADVICE THIS MATCHUP: the reason you gave then, when you gave it, and whether it still holds given CHANGED SINCE THEN. If no reason is written there, say you did not give one and look at the numbers now. Never make up a reason after the fact.
+- Do not offer a separate plan. Agree with that advice, or say plainly what you said before, what changed and what to do now. If nothing changed, do not switch.
+- TARGET, LOCK and PUNT are win-chance bands the app works out. Where they differ from what LARRY'S MOVE or the GAME PLAN is going for, go with that advice.
+- If LARRY'S MOVE or the GAME PLAN is marked not run or not written, say so when it matters: Get Larry's Move is on the Roster tab, the Game Plan is on the Matchup tab. Never pretend one exists.
 - Prioritise TARGET categories over raw season value.
 - Advice is about winning THIS week, not general value.
 - When a player helps a target category, say which one.

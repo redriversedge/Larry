@@ -1,5 +1,5 @@
 // Larry v3.0 Service Worker
-var CACHE_VERSION = 'larry-v3.36.0';
+var CACHE_VERSION = 'larry-v3.37.0';
 var CACHE_FILES = [
   '/',
   '/index.html',
@@ -13,6 +13,7 @@ var CACHE_FILES = [
   '/js/espn.js',
   '/js/chat-tools.js',
   '/js/chat.js',
+  '/js/matchup-memory.js',
   '/js/larry-move.js',
   '/js/gameplan.js',
   '/js/league-links.js',
