@@ -20,3 +20,6 @@ Built the first pass of every page from `CLAUDE.md`, `docs/KEY_CONCEPTS.md`, `do
 
 ## [2026-12-16] update | iPhone widget feed
 Added widget.md for GET /api/widget (matchup score, saved Move, injuries). Linked it from index.md and larrys-move.md.
+
+## [2026-12-26] update | League links
+Added league-links.md for personal links (league pass). Updated widget, functions, state, decisions and open-work, and corrected lines that still called PR #1 open.

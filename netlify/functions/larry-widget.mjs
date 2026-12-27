@@ -18,6 +18,11 @@
 //
 // Settings in the app has "Copy widget setup", which copies those lines.
 //
+// When the owner has saved his ESPN sign-in for league links (see
+// netlify/shared/league-pass.mjs) and it is for the same league, that copy is
+// used first, so reconnecting ESPN once in the app fixes the widget too. The
+// environment variables stay as the fallback.
+//
 // Read-only and public: anyone with the address sees what the widget shows
 // (both team names, the category totals, the owner's injured players and the
 // last Move summary). Nothing else from the league is returned, and nothing
@@ -25,6 +30,7 @@
 // saved by larry-move through netlify/shared/widget-move.mjs.
 
 import { CATEGORY_ORDER, loadWidgetMove } from '../shared/widget-move.mjs';
+import { defaultStore, isConfigured, leagueCookies } from '../shared/league-pass.mjs';
 
 export const config = { path: '/api/widget' };
 
@@ -274,6 +280,35 @@ export async function buildWidget(env = process.env, now = new Date(), deps = {}
   };
 }
 
+// The environment to read ESPN with: the saved sign-in when there is one for
+// this league, or null when there is not. Never throws, because the widget
+// worked before league links existed and has to keep working without them.
+export async function savedLoginEnv(env = process.env, store) {
+  if (!isConfigured(env)) return null;
+  try {
+    const saved = await leagueCookies(env, store || defaultStore());
+    if (!saved || saved.leagueId !== text(env.LARRY_WIDGET_LEAGUE_ID, 20)) return null;
+    return Object.assign({}, env, { LARRY_WIDGET_ESPN_S2: saved.espnS2, LARRY_WIDGET_SWID: saved.swid });
+  } catch (e) {
+    console.warn('[larry-widget] saved sign-in skipped:', (e && e.name) || 'error');
+    return null;
+  }
+}
+
+// Saved sign-in first, environment variables if there is none or it fails.
+export async function readWidget(env = process.env, now = new Date(), deps = {}) {
+  const saved = await savedLoginEnv(env, deps.store);
+  if (saved) {
+    try {
+      const out = await buildWidget(saved, now, deps);
+      if (out.status === 200) return out;
+    } catch (e) {
+      if (!e || (e.status !== 401 && e.status !== 403)) throw e;
+    }
+  }
+  return buildWidget(env, now, deps);
+}
+
 export default async (req, context) => {
   const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
   const json = (status, body, extra) => new Response(JSON.stringify(body), { status, headers: Object.assign({}, headers, extra || {}) });
@@ -288,17 +323,17 @@ export default async (req, context) => {
 
   if (cached && now - cached.at < CACHE_MS) return json(200, cached.body);
   try {
-    const out = await buildWidget(process.env, new Date(now));
+    const out = await readWidget(process.env, new Date(now));
     if (out.status === 200) cached = { at: now, body: out.body };
     return json(out.status, out.body);
   } catch (e) {
     const status = e && e.status;
     console.error('[larry-widget] ESPN read failed:', status || (e && e.name) || 'error');
     if (status === 401 || status === 403) {
-      return json(502, { ok: false, error: 'espn_auth', message: 'ESPN sign-in for the widget has expired. Update LARRY_WIDGET_ESPN_S2 and LARRY_WIDGET_SWID.' });
+      return json(502, { ok: false, error: 'espn_auth', message: 'ESPN sign-in for the widget has expired. Reconnect ESPN in Larry, or update LARRY_WIDGET_ESPN_S2 and LARRY_WIDGET_SWID.' });
     }
     return json(502, { ok: false, error: 'espn_unavailable', message: 'ESPN did not answer.' });
   }
 };
 
-export const _internal = { buildWidget, buildMatchup, buildInjuries, findMyTeam, isClose, seasonFor, centralDay };
+export const _internal = { buildWidget, readWidget, savedLoginEnv, buildMatchup, buildInjuries, findMyTeam, isClose, seasonFor, centralDay };

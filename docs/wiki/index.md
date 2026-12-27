@@ -17,6 +17,7 @@ Last full pass: 2026-12-16, against `main` at 64d56d6 plus the open setup PR (#1
 | [larrys-move.md](larrys-move.md) | The Larry's Move card: planning, model call, validation, caching |
 | [game-plan.md](game-plan.md) | Game Plan on the Matchup tab and pickup Targets |
 | [widget.md](widget.md) | The iPhone widget feed at /api/widget |
+| [league-links.md](league-links.md) | Opening Larry from a personal link, and the saved ESPN login behind it |
 | [chat.md](chat.md) | Larry chat, its app tools, streaming rules |
 | [draft-room.md](draft-room.md) | Mock drafts, manager profiles, live draft sync |
 | [functions-and-limits.md](functions-and-limits.md) | The Claude-backed functions, models, rate and daily caps, cost |

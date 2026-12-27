@@ -128,6 +128,8 @@
         if (!state.espn || typeof state.espn !== 'object') state.espn = {};
         state.espn.espnS2 = s2;
         state.espn.swid = swid;
+        // Someone who links their own ESPN login is no longer on a league link.
+        state.espn.pass = null;
         // Force the app to re-sync on next load. The legacy app sets
         // espn.connected once the ESPN call succeeds; until then the
         // safest stance is "have cookies, not yet verified."

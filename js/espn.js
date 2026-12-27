@@ -6,6 +6,36 @@
 var ESPNSync = (function() {
 
   var PROXY_URL = '/.netlify/functions/espn-proxy';
+  // Reads for someone who opened Larry from a league link. The link's cookie
+  // travels by itself and the server adds the league and the ESPN sign-in.
+  var LINK_URL = '/api/league-espn';
+
+  function usingLink() { return !!(S.espn && S.espn.pass); }
+  function leagueUrl() { return usingLink() ? LINK_URL : PROXY_URL; }
+
+  // Request headers for one league read. A linked device sends no ESPN
+  // credentials because it has none.
+  function leagueHeaders(seasonId, filter) {
+    var headers = { 'x-espn-season': String(seasonId) };
+    if (!usingLink()) {
+      headers['x-espn-league-id'] = S.espn.leagueId;
+      headers['x-espn-s2'] = S.espn.espnS2;
+      headers['x-espn-swid'] = S.espn.swid;
+    }
+    if (filter) headers['x-fantasy-filter'] = JSON.stringify(filter);
+    return headers;
+  }
+
+  // A 401 means the ESPN sign-in expired or, on a linked device, that the
+  // link itself was turned off. Both show the banner, with different words.
+  function noteAuthFailure(resp) {
+    if (resp.status !== 401 || typeof setEspnExpired !== 'function') return;
+    if (usingLink()) {
+      S.espn.pass.off = !!(resp.headers && resp.headers.get &&
+        resp.headers.get('x-larry-reason') === 'link-off');
+    }
+    setEspnExpired(true);
+  }
 
   // --- FETCH THROUGH PROXY ---
   // seasonOverride lets the rollover probe ask ESPN about a season other
@@ -15,21 +45,12 @@ var ESPNSync = (function() {
     if (views) views.forEach(function(v) { params.append('view', v); });
     if (extraParams) Object.keys(extraParams).forEach(function(k) { params.set(k, extraParams[k]); });
 
-    var url = PROXY_URL + '?' + params.toString();
-    var headers = {
-      'x-espn-league-id': S.espn.leagueId,
-      'x-espn-s2': S.espn.espnS2,
-      'x-espn-swid': S.espn.swid,
-      'x-espn-season': String(seasonOverride || S.league.seasonId)
-    };
-
-    var resp = await fetch(url, { headers: headers });
+    var url = leagueUrl() + '?' + params.toString();
+    var resp = await fetch(url, { headers: leagueHeaders(seasonOverride || S.league.seasonId) });
     if (!resp.ok) {
       // Phase 2: 401 from ESPN means cookies expired. Surface a banner
       // via the cookieExpired flag instead of failing silently.
-      if (resp.status === 401 && typeof setEspnExpired === 'function') {
-        setEspnExpired(true);
-      }
+      noteAuthFailure(resp);
       var err = new Error('ESPN API returned ' + resp.status);
       err.status = resp.status;
       throw err;
@@ -160,29 +181,21 @@ var ESPNSync = (function() {
 
   // --- FETCH PLAYERS (FREE AGENTS) ---
   async function fetchPlayers(status) {
-    var url = PROXY_URL + '?view=kona_player_info&scoringPeriodId=' + String(S.league.currentScoringPeriodId || 0);
-    var headers = {
-      'x-espn-league-id': S.espn.leagueId,
-      'x-espn-s2': S.espn.espnS2,
-      'x-espn-swid': S.espn.swid,
-      'x-espn-season': String(S.league.seasonId),
-      // Before the draft every NBA player is a free agent, so a 500 cap
-      // truncates the pool to the 500 most-owned and hides deep sleepers
-      // exactly when the draft board matters most. Pull more pre-draft,
-      // then drop back once rosters exist and the pool is naturally small.
-      'x-fantasy-filter': JSON.stringify({
-        players: {
-          limit: freeAgentFetchLimit(),
-          filterStatus: { value: ['FREEAGENT', 'WAIVERS'] },
-          sortPercOwned: { sortAsc: false, sortPriority: 1 }
-        }
-      })
-    };
+    var url = leagueUrl() + '?view=kona_player_info&scoringPeriodId=' + String(S.league.currentScoringPeriodId || 0);
+    // Before the draft every NBA player is a free agent, so a 500 cap
+    // truncates the pool to the 500 most-owned and hides deep sleepers
+    // exactly when the draft board matters most. Pull more pre-draft,
+    // then drop back once rosters exist and the pool is naturally small.
+    var headers = leagueHeaders(S.league.seasonId, {
+      players: {
+        limit: freeAgentFetchLimit(),
+        filterStatus: { value: ['FREEAGENT', 'WAIVERS'] },
+        sortPercOwned: { sortAsc: false, sortPriority: 1 }
+      }
+    });
     var resp = await fetch(url, { headers: headers });
     if (!resp.ok) {
-      if (resp.status === 401 && typeof setEspnExpired === 'function') {
-        setEspnExpired(true);
-      }
+      noteAuthFailure(resp);
       throw new Error('ESPN API returned ' + resp.status);
     }
     return await resp.json();
@@ -440,6 +453,7 @@ var ESPNSync = (function() {
       if (ESPNSync._lastLeagueData) parseMatchup(ESPNSync._lastLeagueData);
       Engines.computeMatchupStrategy();
       autosave();
+      if (typeof LeagueLinks !== 'undefined') LeagueLinks.rememberTeam();
       return true;
     }
     return false;
@@ -1122,6 +1136,7 @@ var ESPNSync = (function() {
         S.espn.connected = true;
         // Phase 2: clear the expired-cookies flag on successful sync.
         S.espn.cookieExpired = false;
+        if (S.espn.pass) S.espn.pass.off = false;
         // Fresh data clears the migration prompt. The season-not-open
         // notice is the exception: a successful sync of LAST season does
         // not mean the new one has opened.
@@ -1139,6 +1154,7 @@ var ESPNSync = (function() {
         autosave();
         updateSyncIndicator('connected');
         render();
+        if (typeof LeagueLinks !== 'undefined') LeagueLinks.afterSync();
       }
     } catch (e) {
       addSyncLog('error', e.message);
@@ -1697,22 +1713,14 @@ var ESPNSync = (function() {
   // { n: fullName, t: proTeamId } for every player returned.
   function fetchScoringPeriodStats(scoringPeriodId, opts) {
     opts = opts || {};
-    var url = PROXY_URL + '?view=kona_player_info&scoringPeriodId=' + scoringPeriodId;
-    var headers = {
-      'x-espn-league-id': S.espn.leagueId,
-      'x-espn-s2': S.espn.espnS2,
-      'x-espn-swid': S.espn.swid,
-      'x-espn-season': String(S.league.seasonId)
-    };
-    if (opts.limit) {
-      headers['x-fantasy-filter'] = JSON.stringify({
-        players: {
-          limit: opts.limit,
-          filterStatus: { value: ['FREEAGENT', 'WAIVERS', 'ONTEAM'] },
-          sortPercOwned: { sortAsc: false, sortPriority: 1 }
-        }
-      });
-    }
+    var url = leagueUrl() + '?view=kona_player_info&scoringPeriodId=' + scoringPeriodId;
+    var headers = leagueHeaders(S.league.seasonId, opts.limit ? {
+      players: {
+        limit: opts.limit,
+        filterStatus: { value: ['FREEAGENT', 'WAIVERS', 'ONTEAM'] },
+        sortPercOwned: { sortAsc: false, sortPriority: 1 }
+      }
+    } : null);
     return fetch(url, { headers: headers })
       .then(function(r) { return r.json(); })
       .then(function(data) {
@@ -1856,29 +1864,18 @@ var ESPNSync = (function() {
   }
 
   function fetchDraftSeason(seasonId) {
-    var headers = {
-      'x-espn-league-id': S.espn.leagueId,
-      'x-espn-s2': S.espn.espnS2,
-      'x-espn-swid': S.espn.swid,
-      'x-espn-season': String(seasonId)
-    };
-    var detailUrl = PROXY_URL + '?view=mDraftDetail&view=mTeam&view=mSettings';
-    var konaUrl = PROXY_URL + '?view=kona_player_info&scoringPeriodId=0';
-    var konaHeaders = {
-      'x-espn-league-id': headers['x-espn-league-id'],
-      'x-espn-s2': headers['x-espn-s2'],
-      'x-espn-swid': headers['x-espn-swid'],
-      'x-espn-season': headers['x-espn-season'],
-      // A filterIds filter returns ESPN 400. The limit-1000 most-owned sort
-      // covers about 99% of drafted players, which is what the spec
-      // measured against.
-      'x-fantasy-filter': JSON.stringify({
-        players: {
-          limit: 1000,
-          sortPercOwned: { sortAsc: false, sortPriority: 1 }
-        }
-      })
-    };
+    var headers = leagueHeaders(seasonId);
+    var detailUrl = leagueUrl() + '?view=mDraftDetail&view=mTeam&view=mSettings';
+    var konaUrl = leagueUrl() + '?view=kona_player_info&scoringPeriodId=0';
+    // A filterIds filter returns ESPN 400. The limit-1000 most-owned sort
+    // covers about 99% of drafted players, which is what the spec
+    // measured against.
+    var konaHeaders = leagueHeaders(seasonId, {
+      players: {
+        limit: 1000,
+        sortPercOwned: { sortAsc: false, sortPriority: 1 }
+      }
+    });
 
     return fetch(detailUrl, { headers: headers })
       .then(function(resp) {
