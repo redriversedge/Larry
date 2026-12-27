@@ -48,6 +48,7 @@
 
 import { CHAT_TOOLS, TOOL_NAMES, normalizeAppToolTurns, trimToolResults } from '../shared/app-tools.mjs';
 import { checkDailyCap, DAILY_CAP_MESSAGE } from '../shared/daily-cap.mjs';
+import { memoryLines } from '../shared/matchup-memory.mjs';
 
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5';
 
@@ -307,6 +308,7 @@ function buildDataBlock(ctx) {
       (Number(c.pickups.limit) >= 0 ? num(c.pickups.limit, 0) + ' (' + num(c.pickups.left, 0) + ' left)' : 'unlimited'));
   }
   gamePlanLines(c.gamePlan).forEach((l) => lines.push(l));
+  memoryLines(c.memory).forEach((l) => lines.push(l));
   if (c.pickupStartsOn) {
     lines.push('PICKUP TIMING: a player added right now first counts on ' + clean(c.pickupStartsOn, 12) +
       (c.pickupStartsToday ? '.' : ', because today\'s first game has tipped and this league does not add players to today\'s lineup after that.'));
@@ -398,6 +400,7 @@ MATCHUP RULES
 - When the manager asks for a specific day, recommend only players whose "plays" list includes that day, and name the day.
 - Read CLOCK. Once today's games have started, today is done for pickups: advise for the next day a move can affect, because free agents go first come, first served. Never suggest more adds than PICKUPS THIS MATCHUP has left.
 - When GAME PLAN THIS WEEK is present, answer in light of it: the owner can see it on the Matchup tab. If you suggest departing from it, say so. Always follow OWNER'S CALLS.
+- EARLIER ADVICE THIS MATCHUP is what you already told this manager on the Matchup and Roster tabs. Build on it. If your answer departs from it, say what you said before, what changed and what to do now. If nothing changed, do not switch.
 - Prioritise TARGET categories over raw season value.
 - Advice is about winning THIS week, not general value.
 - When a player helps a target category, say which one.

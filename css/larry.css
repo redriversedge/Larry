@@ -1486,3 +1486,12 @@ body {
 .gp-fit { align-self: flex-start; font-size: 0.7rem; padding: 3px 8px; border-radius: 8px; background: #1d2b4a; color: #a9c9ff; font-weight: 700; }
 .gp-target-actions { display: flex; gap: 8px; }
 .gp-target-actions > * { flex: 1; min-height: 44px; display: flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* Matchup memory: a change of plan, and the advice given earlier. */
+.mm-pivot { border: 1px solid #f59e0b; border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.mm-pivot-title { font-weight: 800; font-size: 0.85rem; color: #f59e0b; }
+.mm-row { display: flex; gap: 10px; font-size: 0.85rem; line-height: 1.4; }
+.mm-row > span:first-child { flex: 0 0 84px; font-weight: 700; font-size: 0.75rem; padding-top: 2px; color: var(--text-secondary); }
+.mm-row > span:last-child { flex: 1; min-width: 0; }
+.mm-history { display: flex; flex-direction: column; gap: 8px; }
+.mm-changed { font-size: 0.85rem; line-height: 1.4; margin: 0 0 10px; padding: 8px 10px; border-left: 3px solid #f59e0b; background: var(--bg-input); border-radius: 6px; }

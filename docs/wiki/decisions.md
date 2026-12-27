@@ -13,3 +13,4 @@ Decisions that look like they could be "improved" but were made on purpose. Chec
 - **2026-11-02: Game Plan numbers come from the client; the model only writes the reading.**
 - **2026-11-13: No invite codes; caps count per caller IP.** George and Sid's access stays as is. (PR #1)
 - **2026-12-26: The link's secret is a server-set cookie, and the owner's proof is a Netlify key.** The cookie follows Larry to the iPhone Home Screen; the key survives a lost phone. (`docs/LEAGUE_PASS_SPEC.md`)
+- **2026-12-27: Larry sticks to what he said until something changes.** Same facts, same answer, no Claude call; a pivot always says what was said before and what changed. How the advice is worked out was left alone on the owner's word. ([matchup-memory.md](matchup-memory.md))

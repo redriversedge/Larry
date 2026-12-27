@@ -37,12 +37,16 @@ var GamePlan = (function() {
   function mp() { return Number(S.league && S.league.currentMatchupPeriod) || 0; }
   function current() {
     var g = store();
-    return g.mp === mp() && g.plan ? g : null;
+    // Two teams can be in the same matchup number, so the key has to match
+    // too. A plan saved before keys existed has none.
+    return g.mp === mp() && g.plan && (!g.key || g.key === planKey()) ? g : null;
   }
+  function planKey() { return typeof MatchupMemory !== 'undefined' ? MatchupMemory.keyFor(false) : ''; }
   function intents() {
     S.gamePlanIntents = S.gamePlanIntents || {};
     var list = S.gamePlanIntents[mp()];
-    return Array.isArray(list) ? list : [];
+    if (!Array.isArray(list)) return [];
+    return list.filter(function(i) { return !i.key || i.key === planKey(); });
   }
   function setIntents(list) {
     S.gamePlanIntents = S.gamePlanIntents || {};
@@ -51,7 +55,17 @@ var GamePlan = (function() {
     Object.keys(S.gamePlanIntents).forEach(function(k) {
       if (Number(k) < mp()) delete S.gamePlanIntents[k];
     });
+    if (typeof MatchupMemory !== 'undefined') MatchupMemory.saveCalls(list);
     autosave();
+  }
+  // The plan and calls from another device, when they are newer.
+  function adopt(gp, calls) {
+    var c = current();
+    if (gp && gp.key === planKey() && (!c || String(gp.generatedAt) > String(c.generatedAt))) S.gamePlan = gp;
+    if (calls) {
+      S.gamePlanIntents = S.gamePlanIntents || {};
+      S.gamePlanIntents[mp()] = calls.list;
+    }
   }
 
   // ---------- small helpers ----------
@@ -360,18 +374,20 @@ var GamePlan = (function() {
         pickupSteps: (plan.pickupSteps || []).map(function(s) { return { when: s.when, date: s.date, title: s.title, status: s.status }; })
       } : null,
       sinceLast: sinceLast(prev),
+      // What Larry already said this matchup and what changed since.
+      memory: typeof MatchupMemory !== 'undefined' ? MatchupMemory.forPrompt('plan', false) : null,
       targets: top,
       myRoster: roster,
       oppRoster: oppRoster
     };
   }
 
-  function generate(force) {
+  function generate() {
     if (_loading) return;
     if (!(S.myTeam && S.myTeam.players && S.myTeam.players.length)) return;
-    var prev = store().mp === mp() ? store() : null;
-    var body;
-    try { body = payload(prev); } catch (e) { _error = 'Could not read the matchup: ' + e.message; repaint(); return; }
+    var prev = current();
+    var body, snap;
+    try { body = payload(prev); snap = MatchupMemory.snapshot('plan', false); } catch (e) { _error = 'Could not read the matchup: ' + e.message; repaint(); return; }
     _loading = true; _error = ''; _status = 'Larry is reading the matchup...';
     repaint();
     fetch('/.netlify/functions/larry-plan', {
@@ -390,13 +406,11 @@ var GamePlan = (function() {
           throw new Error(res.status === 504 ? 'Larry took too long. Tap Refresh.' : ((j && j.error) || err || 'Plan unavailable right now.'));
         }
         if (!plan) throw new Error(err || 'Larry did not return a plan. Tap Refresh.');
-        var g = store();
-        var history = Array.isArray(g.history) && g.mp === mp() ? g.history : [];
-        if (g.mp === mp() && g.plan) history = [{ generatedAt: g.generatedAt, headline: g.plan.headline }].concat(history).slice(0, 10);
         S.gamePlan = {
           mp: mp(), plan: plan, generatedAt: new Date().toISOString(), dateLocal: localDateStr(new Date()),
-          snapshot: snapshot(), history: history
+          snapshot: snapshot()
         };
+        MatchupMemory.savePlan(S.gamePlan, snap);
         autosave();
       });
     }).catch(function(e) {
@@ -405,6 +419,18 @@ var GamePlan = (function() {
       _loading = false; _status = '';
       repaint();
     });
+  }
+
+  // Refresh keeps today's plan when nothing that matters has changed.
+  function refresh() {
+    if (_loading) return;
+    var c = current();
+    var changed = MatchupMemory.planChanges();
+    if (c && c.dateLocal === localDateStr(new Date()) && changed && !changed.length) {
+      showToast('Nothing that matters has changed, so the plan still stands.', 'info');
+      return;
+    }
+    generate();
   }
 
   function repaint() {
@@ -420,7 +446,12 @@ var GamePlan = (function() {
     if (c && c.dateLocal === localDateStr(new Date())) return;
     if (_autoTried[key]) return;
     _autoTried[key] = true;
-    setTimeout(function() { generate(false); }, 50);
+    // Another device may have written today's plan already.
+    MatchupMemory.pull(false, 60 * 1000).then(function() {
+      var now = current();
+      if (now && now.dateLocal === localDateStr(new Date())) { repaint(); return; }
+      generate();
+    });
   }
 
   // ---------- intents ----------
@@ -428,7 +459,7 @@ var GamePlan = (function() {
     text = String(text || '').trim().slice(0, 140);
     if (!text) return;
     var list = intents().slice();
-    list.push({ id: Date.now(), text: text });
+    list.push({ id: Date.now(), text: text, key: planKey() });
     setIntents(list.slice(-6));
     _intentForm = false;
     repaint();
@@ -512,6 +543,8 @@ var GamePlan = (function() {
         '<div class="text-xs muted">Larry follows these in the plan, Larry\'s Move and chat. They apply to this matchup.</div></div>';
     }
     h += '</div>';
+
+    if (plan) h += MatchupMemory.pivotHtml(plan.pivot);
 
     // Since last time.
     if (plan && plan.sinceLast && plan.sinceLast.length) {
@@ -623,6 +656,14 @@ var GamePlan = (function() {
         h += '</div>';
       }
 
+      var earlier = MatchupMemory.historyHtml('plan', false);
+      if (earlier) {
+        var earlierOpen = S.prefs && S.prefs.collapsedSections && S.prefs.collapsedSections.gpEarlier === false;
+        h += '<div class="gp-card"><button class="gp-collapse" onclick="GamePlan.toggleEarlier()" aria-expanded="' + earlierOpen + '">' +
+          '<span class="gp-h">What Larry has said this matchup</span><span class="text-xs muted">' + (earlierOpen ? 'Hide' : 'Show') + '</span></button>' +
+          (earlierOpen ? earlier : '') + '</div>';
+      }
+
       h += '<button class="gp-ask" onclick="GamePlan.askLarry()">Ask Larry about this plan</button>';
       var c = current();
       h += '<div class="gp-foot">Rewrites itself each morning. Larry\'s Move on the Roster tab is today\'s step of this plan.' +
@@ -636,10 +677,11 @@ var GamePlan = (function() {
     return '<div id="game-plan" class="game-plan">' + html() + '</div>';
   }
 
-  function toggleDays() {
+  // These start collapsed, so open is stored as an explicit false.
+  function toggleClosed(section) {
     S.prefs = S.prefs || {};
     S.prefs.collapsedSections = S.prefs.collapsedSections || {};
-    S.prefs.collapsedSections.gpDays = S.prefs.collapsedSections.gpDays === false ? true : false;
+    S.prefs.collapsedSections[section] = S.prefs.collapsedSections[section] === false;
     autosave();
     repaint();
   }
@@ -769,10 +811,10 @@ var GamePlan = (function() {
   }
 
   return {
-    render: render, repaint: repaint, refresh: function() { generate(true); },
+    render: render, repaint: repaint, refresh: refresh, adopt: adopt,
     removeIntent: removeIntent, toggleIntentForm: function() { _intentForm = !_intentForm; repaint(); if (_intentForm) setTimeout(intentKindChanged, 0); },
     saveIntentForm: saveIntentForm, intentKindChanged: intentKindChanged,
-    toggleDays: toggleDays, askLarry: askLarry, openTargets: openTargets, summary: summary,
+    toggleDays: function() { toggleClosed('gpDays'); }, toggleEarlier: function() { toggleClosed('gpEarlier'); }, askLarry: askLarry, openTargets: openTargets, summary: summary,
     renderTargetsPage: renderTargetsPage, setTargetMode: setTargetMode, toggleTarget: toggleTarget,
     moreTargets: moreTargets, render2: render2,
     _internal: { facts: facts, sinceLast: sinceLast, targets: targets, stepTargets: stepTargets, needCats: needCats, payload: payload, snapshot: snapshot }

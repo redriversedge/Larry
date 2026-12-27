@@ -42,6 +42,7 @@ const MODEL = process.env.ANTHROPIC_MOVE_MODEL || process.env.ANTHROPIC_MODEL ||
 import { CHAT_TOOLS, normalizeAppToolTurns } from '../shared/app-tools.mjs';
 import { checkDailyCap, DAILY_CAP_MESSAGE } from '../shared/daily-cap.mjs';
 import { saveWidgetMove } from '../shared/widget-move.mjs';
+import { GOING_FOR_SCHEMA, MEMORY_RULES, memoryLines, PIVOT_SCHEMA, reconcile } from '../shared/matchup-memory.mjs';
 
 // Larry's Move can ask the app for more than the payload holds, the same way
 // chat does (netlify/shared/app-tools.mjs, run by js/chat-tools.js in the
@@ -389,6 +390,9 @@ function buildDataBlock(ctx) {
   const gpl = gamePlanLines(c.gamePlan);
   if (gpl.length) { lines.push(''); gpl.forEach((l) => lines.push(l)); }
 
+  const mem = memoryLines(c.memory);
+  if (mem.length) { lines.push(''); mem.forEach((l) => lines.push(l)); }
+
   return lines.join('\n');
 }
 
@@ -430,7 +434,7 @@ THE CLOCK DECIDES WHAT "TODAY" MEANS. Read CLOCK and ADVICE IS FOR first.
 - When ADVICE IS FOR the next matchup, plan the first day of the next matchup against the next opponent, with a full set of pickups.
 
 THE GAME PLAN. When GAME PLAN THIS WEEK is present, today's move is the next step of that plan: make the pickup it planned for this day if it still makes sense. If you depart from it, say why in one sentence. Always follow OWNER'S CALLS.
-
+${memoryLines(c.memory).length ? '\n' + MEMORY_RULES + '\n' : ''}
 HARD RULES, in priority order. These are not suggestions.
 1. NEVER recommend adding a player whose status is OUT, SUSPENSION or INJURY_RESERVE.
 2. Only drop players listed under DROPPABLE. Never drop anyone ranked inside Larry's top 75: that is the manager's core, and streaming does not justify it.
@@ -527,6 +531,8 @@ const REPORT_MOVE_TOOL = {
       risks: { type: 'array', items: { type: 'string' }, description: 'At most 2 short notes on what could go wrong.' },
       wouldChangeIf: { type: 'array', items: { type: 'string' }, description: 'At most 2 short notes on what would change the call.' },
       confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+      goingFor: GOING_FOR_SCHEMA,
+      pivot: PIVOT_SCHEMA,
     },
     required: ['headline', 'noMove', 'matchupRead', 'confidence'],
   },
@@ -571,7 +577,7 @@ function unwrapMove(input) {
     }
   }
   const out = Object.assign({}, src);
-  for (const k of ['actions', 'matchupRead', 'risks', 'wouldChangeIf']) {
+  for (const k of ['actions', 'matchupRead', 'risks', 'wouldChangeIf', 'goingFor', 'pivot']) {
     if (typeof out[k] === 'string') {
       try { out[k] = JSON.parse(out[k]); } catch (e) { /* leave it; checks below handle it */ }
     }
@@ -668,6 +674,15 @@ function validateMove(rawInput, ctx) {
   const strippedAll = noAdds && rawActions.length > 0 && actions.length === 0;
   const strippedOut = droppedOut && actions.length === 0;
 
+  // Square the answer with what Larry said earlier this matchup.
+  const winNow = ctx && ctx.matchup && typeof ctx.matchup === 'object' && ctx.matchup.winProb;
+  const memory = reconcile({
+    mem: ctx && ctx.memory,
+    goingFor: input.goingFor,
+    win: (c) => (winNow && typeof winNow[c] === 'number' ? Math.round(winNow[c] * 100) : null),
+    raw: input.pivot,
+  });
+
   return {
     headline: strippedAll
       ? 'No pickups left this matchup. Hold the roster and set the lineup.'
@@ -689,6 +704,8 @@ function validateMove(rawInput, ctx) {
     risks: strArray(input.risks, 5, 240),
     wouldChangeIf: strArray(input.wouldChangeIf, 5, 240),
     confidence: CONFIDENCE.indexOf(input.confidence) >= 0 ? input.confidence : 'medium',
+    goingFor: memory.goingFor,
+    pivot: memory.pivot,
     dataUsed: {},
   };
 }
