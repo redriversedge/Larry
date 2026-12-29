@@ -23,6 +23,9 @@
 // Frames, one JSON object per line (application/x-ndjson):
 //   {"p":n}                  progress: n tool-input chunks received so far
 //   {"move":{...},"cached":b} the validated answer, sent once
+//   {"redo":{...}}           the answer failed a check: the client posts the
+//                            same request again with this in body.redo, and
+//                            Larry gets one more try (see reviewMove)
 //   {"done":true}            end of stream
 //   {"error":"..."}          failure after the headers were sent
 
@@ -42,6 +45,7 @@ const MODEL = process.env.ANTHROPIC_MOVE_MODEL || process.env.ANTHROPIC_MODEL ||
 import { CHAT_TOOLS, normalizeAppToolTurns } from '../shared/app-tools.mjs';
 import { checkDailyCap, DAILY_CAP_MESSAGE } from '../shared/daily-cap.mjs';
 import { saveWidgetMove } from '../shared/widget-move.mjs';
+import { addDays, dayLabel, falseGameClaims, findPlayer, gamesLeft, moveFacts, withoutFalseClaims } from '../shared/move-facts.mjs';
 import { GOING_FOR_SCHEMA, MEMORY_RULES, memoryLines, PIVOT_SCHEMA, reconcile } from '../shared/matchup-memory.mjs';
 
 // Larry's Move can ask the app for more than the payload holds, the same way
@@ -67,6 +71,7 @@ const MAX_ACTIONS = 3;
 const MAX_HEADLINE = 160;
 const MAX_DETAIL = 320;
 const MAX_LIST_NOTES = 2;
+const MAX_REDO_CHARS = 8000;
 
 const ALLOWED_ORIGINS = [
   'https://larrybball.netlify.app',
@@ -175,7 +180,31 @@ function perGameStr(pg, cats) {
   return cats.map((c) => c + ' ' + num(pg[c])).join(' / ');
 }
 
-function rosterLine(p, cats) {
+// "Wed 12/30 (tomorrow)". The model gets today's date and each player's game
+// days, and still told the owner someone was off the next day when his line
+// said Wed 12/30 (Dec 29 2026). It no longer has to work out which is which.
+function dayNamer(today) {
+  const t = clean(today, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return (d) => clean(d, 12);
+  const now = dayLabel(t), next = dayLabel(addDays(t, 1));
+  return (d) => {
+    const l = clean(d, 12);
+    return l === now ? l + ' (today)' : l === next ? l + ' (tomorrow)' : l;
+  };
+}
+
+// Open places on the roster, or null when the app did not send its size. IR
+// players do not take one.
+function openRosterSpots(ctx) {
+  const c = ctx && typeof ctx === 'object' ? ctx : {};
+  const league = c.league && typeof c.league === 'object' ? c.league : {};
+  const size = Number(league.startingSlots) + Number(league.benchSlots);
+  if (!(size > 0) || !Array.isArray(c.myRoster) || !c.myRoster.length) return null;
+  const used = c.myRoster.filter((p) => p && !/^IR$/i.test(String(p.slot || ''))).length;
+  return Math.max(0, size - used);
+}
+
+function rosterLine(p, cats, day) {
   if (!p || typeof p !== 'object') return '';
   let line = '- ' + clean(p.name) +
     ' | ' + clean(Array.isArray(p.pos) ? p.pos.join('/') : p.pos, 20) +
@@ -185,7 +214,7 @@ function rosterLine(p, cats) {
   if (p.injuryNote) line += ' (' + clean(p.injuryNote, 60) + ')';
   line += ' | games this week ' + num(p.gamesLeftThisWeek, 0);
   if (Array.isArray(p.gameDays) && p.gameDays.length) {
-    line += ' (' + p.gameDays.slice(0, 14).map((d) => clean(d, 12)).filter(Boolean).join(', ') + ')';
+    line += ' (' + p.gameDays.slice(0, 14).map(day).filter(Boolean).join(', ') + ')';
   }
   line += bool(p.gamesToday) ? ' | PLAYS TODAY' : ' | no game today';
   if (p.gameToday && typeof p.gameToday === 'object') {
@@ -225,8 +254,11 @@ function buildDataBlock(ctx) {
     ? league.categories.slice(0, 10).map((x) => clean(x, 8)).filter(Boolean)
     : ['REB', 'AST', 'STL', 'BLK', 'PTS'];
   const lines = [];
+  const day = dayNamer(c.today);
 
-  lines.push('TODAY: ' + clean(c.today, 12));
+  const today = clean(c.today, 12);
+  lines.push('TODAY: ' + today + (/^\d{4}-\d{2}-\d{2}$/.test(today)
+    ? ' (' + dayLabel(today) + '). TOMORROW: ' + dayLabel(addDays(today, 1)) : ''));
   if (c.pickupStartsOn) {
     lines.push('PICKUP TIMING: a player added right now first counts on ' + clean(c.pickupStartsOn, 12) +
       (bool(c.pickupStartsToday) ? '.' : ', because today\'s first game has tipped and this league does not add players to today\'s lineup after that.') +
@@ -252,6 +284,11 @@ function buildDataBlock(ctx) {
       : ' (no season limit)'));
   lines.push('IR SLOTS: ' + num(league.irSlots, 0) +
     ' total, ' + num(league.irUsed, 0) + ' filled');
+  const open = openRosterSpots(c);
+  if (open !== null) {
+    lines.push('ROSTER SPOTS: ' + (open ? num(open, 0) + ' open, so ' + (open === 1 ? 'one add needs' : 'that many adds need') + ' no drop'
+      : 'full, so every add needs a drop'));
+  }
 
   const tm = c.timing && typeof c.timing === 'object' ? c.timing : null;
   if (tm) {
@@ -292,7 +329,7 @@ function buildDataBlock(ctx) {
         if (!p || typeof p !== 'object') return;
         lines.push('  - ' + clean(p.name) + ' | ' + clean(p.team, 8) +
           (p.rank ? ' | Larry rank #' + num(p.rank, 0) : '') +
-          ' | plays ' + (Array.isArray(p.plays) ? p.plays.slice(0, 7).map((x) => clean(x, 12)).join(', ') : '') +
+          ' | plays ' + (Array.isArray(p.plays) ? p.plays.slice(0, 7).map(day).join(', ') : '') +
           ' | per game ' + perGameStr(p.perGame, cats) +
           (bool(p.onWaivers) ? ' | ON WAIVERS: a claim, not an instant add' + (p.waiverClears ? ', clears ' + clean(p.waiverClears, 30) : '') : ''));
       });
@@ -302,7 +339,7 @@ function buildDataBlock(ctx) {
       plan.dropCandidates.slice(0, 6).forEach((p) => {
         if (!p || typeof p !== 'object') return;
         lines.push('  - ' + clean(p.name) + (p.rank ? ' | Larry rank #' + num(p.rank, 0) : ' | unranked') + ' | ' + clean(p.status, 20) +
-          ' | plays ' + (Array.isArray(p.plays) && p.plays.length ? p.plays.slice(0, 7).map((x) => clean(x, 12)).join(', ') : 'no games left this matchup'));
+          ' | plays ' + (Array.isArray(p.plays) && p.plays.length ? p.plays.slice(0, 7).map(day).join(', ') : 'no games left this matchup'));
       });
     }
   }
@@ -349,7 +386,7 @@ function buildDataBlock(ctx) {
     lines.push('');
     lines.push('MY ROSTER:');
     c.myRoster.slice(0, MAX_ROSTER).forEach((p) => {
-      const l = rosterLine(p, cats);
+      const l = rosterLine(p, cats, day);
       if (l) lines.push(l);
     });
   }
@@ -358,7 +395,7 @@ function buildDataBlock(ctx) {
     lines.push('');
     lines.push('AVAILABLE FREE AGENTS (pre-filtered: none are OUT, SUSPENSION or IR):');
     c.freeAgents.slice(0, MAX_FREE_AGENTS).forEach((p) => {
-      const l = rosterLine(p, cats);
+      const l = rosterLine(p, cats, day);
       if (l) lines.push(l + (p.pctOwned !== undefined ? ' | owned ' + num(p.pctOwned, 0) + '%' : ''));
     });
   }
@@ -438,6 +475,7 @@ ${memoryLines(c.memory).length ? '\n' + MEMORY_RULES + '\n' : ''}
 HARD RULES, in priority order. These are not suggestions.
 1. NEVER recommend adding a player whose status is OUT, SUSPENSION or INJURY_RESERVE.
 2. Only drop players listed under DROPPABLE. Never drop anyone ranked inside Larry's top 75: that is the manager's core, and streaming does not justify it.
+2a. Every add names who to drop, in the action text and in players.out, unless ROSTER SPOTS says one is open. A pickup in the headline must also be in actions.
 2b. Stream hard for categories still in play: fill open starting slots and replace players who do not play on the plan day. Never spend a pickup on a category that is not in play.
 2c. A free agent marked ON WAIVERS is a claim, not an instant add; say so, and do not count his games before he clears.
 3. Respect the pickup limits. ${limitReached
@@ -462,6 +500,7 @@ HONESTY
 - The engine suggestions in the data are inputs, not answers. Disagree with them when the numbers say so, and explain why in one line.
 - State uncertainty plainly: GTD players, small sample sizes, a category that hinges on one game.
 - Never claim a player is playing, injured, or available beyond what the data says.
+- Before you write which days someone plays or how many games he has left, read it off his line. Do not work it out.
 
 VOICE
 - headline and actions[].reason: plain English a person reads in two seconds. No z-scores, no "DURANT", no "the engine" or other internal machinery, no jargon beyond category names.
@@ -495,11 +534,11 @@ const REPORT_MOVE_TOOL = {
       },
       noMove: {
         type: 'boolean',
-        description: 'True when the right call is to do nothing today.',
+        description: 'True only when the right call is to do nothing today. Never with a pickup in the headline.',
       },
       actions: {
         type: 'array',
-        description: 'Up to 3 concrete actions, most important first. Empty when noMove is true.',
+        description: 'Up to 3 concrete actions, most important first. An empty list when noMove is true.',
         items: {
           type: 'object',
           properties: {
@@ -510,8 +549,8 @@ const REPORT_MOVE_TOOL = {
             players: {
               type: 'object',
               properties: {
-                in: { type: 'string' },
-                out: { type: 'string' },
+                in: { type: 'string', description: 'The player added or started.' },
+                out: { type: 'string', description: 'The player dropped or benched. Always given for add_drop and stream when the roster is full.' },
               },
             },
           },
@@ -534,7 +573,9 @@ const REPORT_MOVE_TOOL = {
       goingFor: GOING_FOR_SCHEMA,
       pivot: PIVOT_SCHEMA,
     },
-    required: ['headline', 'noMove', 'matchupRead', 'confidence'],
+    // actions was optional until Dec 29 2026, when Move said "Pick up X" and
+    // left the list out, so the card never said who to drop.
+    required: ['headline', 'noMove', 'actions', 'matchupRead', 'confidence'],
   },
 };
 
@@ -710,6 +751,162 @@ function validateMove(rawInput, ctx) {
   };
 }
 
+// ---------- checks on the finished answer ----------
+//
+// Two things the card must not get wrong: a pickup says who to drop, and
+// what it says about game days is what the schedule says. reviewMove finds
+// the problems, the handler gives the model one more try with them spelled
+// out, and settleMove deals with whatever is still wrong after that. Which
+// player to pick up or drop stays the model's call throughout.
+
+const PICKUP_START = /^\s*(?:pick(?:ing)? up|add|grab|stream|claim)\b/i;
+const PICKUP_WORD = /\b(?:pick(?:ing)? up|add|grab|stream|claim)\b/i;
+const NOT_A_PICKUP = /\b(?:don't|do not|no need|nobody|no one|hold off|wait|not worth|avoid|skip|instead of adding|rather than|nothing today|no move|sit tight|stand pat|stay put)\b/i;
+
+const isAdd = (a) => a.type === 'add_drop' || a.type === 'stream';
+
+// Adds that can go without a drop: open roster spots, plus one for every IR
+// move in the same answer, which frees the spot the player held.
+function freeAdds(move, ctx) {
+  return (openRosterSpots(ctx) || 0) + move.actions.filter((a) => a.type === 'ir' && !/\bactivat|\b(?:off|from) (?:the )?IR\b/i.test(a.action)).length;
+}
+
+// Does the headline tell him to pick someone up?
+function headlinePickup(text, facts) {
+  if (!PICKUP_WORD.test(text) || NOT_A_PICKUP.test(text)) return false;
+  return PICKUP_START.test(text) || facts.mentions(text).some((m) => !m.player.mine);
+}
+
+// The roster player this add drops, or '' when it does not say.
+function dropOf(a, facts) {
+  const out = a.players && a.players.out ? a.players.out : '';
+  const roster = Array.from(facts.players.values()).some((p) => p.mine);
+  if (!roster) return out;
+  const named = out ? findPlayer(facts, out) : null;
+  if (named && named.mine) return named.name;
+  const m = /\b(?:drop(?:ping)?|cut(?:ting)?|for|over)\b(.*)$/i.exec(a.action);
+  const inText = m ? facts.mentions(m[1]).map((x) => x.player).find((p) => p.mine) : null;
+  return inText ? inText.name : '';
+}
+
+// The players an action is about, for sentences that only say "he".
+function aboutOf(a, facts) {
+  const p = a.players || {};
+  return [p.in, p.out].map((n) => (n ? findPlayer(facts, n) : null)).filter(Boolean);
+}
+
+// The parts of a validated Move that make statements: [text, who it is about].
+function statements(move, facts) {
+  const out = [[move.headline, []], [move.matchupRead.summary, []]];
+  move.actions.forEach((a) => {
+    const about = aboutOf(a, facts);
+    out.push([a.action, about], [a.reason, about], [a.detail, about]);
+  });
+  move.risks.concat(move.wouldChangeIf).forEach((t) => out.push([t, []]));
+  if (move.pivot) out.push([move.pivot.before, []], [move.pivot.changed, []], [move.pivot.now, []]);
+  return out;
+}
+
+// What is wrong with a validated Move:
+//   { kinds: ['drop', 'days'], notes: [what to tell the model] }
+function reviewMove(move, ctx, facts) {
+  const kinds = [];
+  const notes = [];
+  const open = freeAdds(move, ctx);
+  const adds = move.actions.filter(isAdd);
+  const noDrop = adds.filter((a) => !dropOf(a, facts)).slice(open);
+  const missing = !adds.length && headlinePickup(move.headline, facts);
+  if (missing) notes.push('The headline tells him to pick someone up, but actions has no add for it. Give the add as an action with players.in and players.out, or change the headline.');
+  noDrop.forEach((a) => notes.push('"' + a.action + '" does not say who to drop, and the roster is full. Name one player from DROPPABLE in the action and in players.out.'));
+  if (missing || noDrop.length) kinds.push('drop');
+
+  const wrong = [];
+  statements(move, facts).forEach(([t, about]) => falseGameClaims(t, facts, about).forEach((f) => {
+    if (!wrong.some((w) => w.sentence === f.sentence)) wrong.push(f);
+  }));
+  wrong.slice(0, 5).forEach((f) => notes.push('"' + clean(f.sentence, 300) + '" does not match the schedule. Games left: ' +
+    gamesLeft(facts, f.player) + '. Decide again with the right days.'));
+  if (wrong.length) kinds.push('days');
+  return { kinds, notes };
+}
+
+// The Move as the card gets it, or null when what is left is not advice.
+// Runs on every answer, good or bad: it also adds the games line.
+function settleMove(move, rawInput, ctx, facts) {
+  let m = move;
+  let open = freeAdds(m, ctx);
+  const missing = !m.actions.some(isAdd) && headlinePickup(m.headline, facts);
+  const actions = m.actions.filter((a) => !isAdd(a) || dropOf(a, facts) || open-- > 0);
+  let headline = m.headline;
+  if (missing || actions.length < m.actions.length) {
+    // The headline was about a pickup that is not on the card.
+    if (!actions.length) return null;
+    headline = clean(actions[0].action, MAX_HEADLINE);
+  }
+
+  const wrongIn = (t, about) => falseGameClaims(t, facts, about).length > 0;
+  if (m.pivot && [m.pivot.before, m.pivot.changed, m.pivot.now].some((t) => wrongIn(t))) {
+    // Without its own explanation, reconcile() writes one from the numbers.
+    m = validateMove(Object.assign({}, unwrapMove(rawInput), { pivot: undefined }), ctx) || m;
+    if (m.pivot && [m.pivot.before, m.pivot.changed, m.pivot.now].some((t) => wrongIn(t))) m.pivot = null;
+  }
+
+  const kept = actions.map((a) => {
+    const about = aboutOf(a, facts);
+    const e = Object.assign({}, a);
+    if (isAdd(a)) {
+      const drop = dropOf(a, facts);
+      e.players = { in: (a.players && a.players.in) || '', out: drop };
+      const dropped = drop ? findPlayer(facts, drop) : null;
+      if (dropped && !facts.mentions(a.action).some((x) => x.player === dropped)) e.action = clean(a.action.replace(/[.\s]+$/, '') + ', drop ' + drop, 200);
+      const added = e.players.in ? findPlayer(facts, e.players.in) : null;
+      const line = [added, dropped].filter(Boolean).map((p) => gamesLeft(facts, p)).filter(Boolean).join(', ');
+      e.games = line ? 'Games left: ' + line : '';
+      if (!drop) e.games = (e.games ? e.games + '. ' : '') + (openRosterSpots(ctx) ? 'No drop needed: you have an open roster spot.' : 'No drop needed: the IR move opens a spot.');
+    }
+    if (wrongIn(e.action, about)) e.action = withoutFalseClaims(e.action, facts, about) || clean([e.players && e.players.in ? 'Add ' + e.players.in : '', e.players && e.players.out ? 'drop ' + e.players.out : ''].filter(Boolean).join(', '), 200);
+    e.reason = withoutFalseClaims(a.reason, facts, about) || e.games || '';
+    e.detail = withoutFalseClaims(a.detail, facts, about);
+    return e;
+  }).filter((a) => a.action);
+
+  if (wrongIn(headline)) headline = withoutFalseClaims(headline, facts) || (kept.length ? clean(kept[0].action, MAX_HEADLINE) : 'No move today.');
+  const right = (v) => v.map((t) => withoutFalseClaims(t, facts)).filter(Boolean);
+  return Object.assign({}, m, {
+    headline: headline,
+    // An answer that says "no move" and still lists a pickup means the pickup:
+    // the card hides the actions of a no-move answer.
+    noMove: kept.some(isAdd) ? false : m.noMove || !kept.length,
+    actions: kept,
+    matchupRead: Object.assign({}, m.matchupRead, { summary: withoutFalseClaims(m.matchupRead.summary, facts) || headline }),
+    risks: right(m.risks),
+    wouldChangeIf: right(m.wouldChangeIf),
+    // Tells the app this answer went through these checks. It does not lean
+    // on a saved Move without it (js/matchup-memory.js).
+    checked: 1,
+  });
+}
+
+// The model's first answer, sent back by the client for a second try. Only
+// the answer travels: what is wrong with it is worked out again here, so a
+// caller cannot put words in the prompt beyond the league data it already
+// sends. Null when there is nothing to redo.
+function redoTurn(body, facts) {
+  const raw = body.redo;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || JSON.stringify(raw).length > MAX_REDO_CHARS) return null;
+  const move = validateMove(raw, body);
+  const notes = move ? reviewMove(move, body, facts).notes : [];
+  if (!notes.length) return null;
+  return [
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'redo_1', name: 'report_move', input: raw }] },
+    { role: 'user', content: [{
+      type: 'tool_result', tool_use_id: 'redo_1', is_error: true,
+      content: 'This answer was not shown. Fix these and call report_move again with the complete answer:\n- ' + notes.join('\n- ') +
+        '\nEverything else you decided still stands unless one of these changes it.',
+    }] },
+  ];
+}
+
 function frame(obj) {
   return JSON.stringify(obj) + '\n';
 }
@@ -879,6 +1076,8 @@ export default async (req, context) => {
   if (toolTurns === null) {
     return json(400, { error: 'Unusable tool turns' });
   }
+  const facts = moveFacts(body, toolTurns);
+  const redo = redoTurn(body, facts);
 
   const ndjson = Object.assign({}, headers, {
     'Content-Type': 'application/x-ndjson; charset=utf-8',
@@ -910,7 +1109,7 @@ export default async (req, context) => {
     tools: [REPORT_MOVE_TOOL].concat(MOVE_TOOLS),
     // A tool every round: data tools while rounds remain, then report_move
     // is forced so the card always gets an answer.
-    tool_choice: toolTurns.length >= MAX_MOVE_TOOL_ROUNDS
+    tool_choice: redo || toolTurns.length >= MAX_MOVE_TOOL_ROUNDS
       ? { type: 'tool', name: 'report_move' }
       : { type: 'any' },
     // Explicitly off. Sonnet-class models think adaptively when this is
@@ -923,7 +1122,7 @@ export default async (req, context) => {
     }].concat(...toolTurns.map((t) => [
       { role: 'assistant', content: t.assistant },
       { role: 'user', content: t.results },
-    ])),
+    ]), redo || []),
   });
 
   // Abort with no argument so fetch rejects with a real AbortError; a flag
@@ -985,8 +1184,28 @@ export default async (req, context) => {
           ctrl.close();
           return;
         }
-        const move = validateMove(collector.input(), body);
-        if (!move) {
+        const drafted = validateMove(collector.input(), body);
+        const review = drafted ? reviewMove(drafted, body, facts) : { kinds: [], notes: [] };
+        if (review.kinds.length) {
+          // Which check, and what the actions looked like. No league data.
+          const given = collector.input() || {};
+          const again = body.canRedo === true && !body.redo && JSON.stringify(given).length <= MAX_REDO_CHARS;
+          console.warn("Larry's Move: check failed:", review.kinds.join('+'),
+            'actions=' + (Array.isArray(given.actions) ? given.actions.length : typeof given.actions),
+            'noMove=' + given.noMove, again ? 'asking again' : 'settling');
+          if (again) {
+            ctrl.enqueue(encoder.encode(frame({ redo: given })));
+            clearTimeout(capTimer);
+            ctrl.close();
+            return;
+          }
+        }
+        const move = drafted ? settleMove(drafted, collector.input(), body, facts) : null;
+        if (drafted && !move) {
+          // Nothing is saved: not in the cache, the matchup memory or the
+          // widget. An unfinished answer must not become the plan.
+          ctrl.enqueue(encoder.encode(frame({ error: 'Larry picked someone to add but not who to drop, so this answer was not kept. Try again.' })));
+        } else if (!move) {
           // Say why in the function log, so the next failure is diagnosable
           // from Netlify without reproducing it. No request content.
           const parsedIn = collector.input();
@@ -1028,5 +1247,5 @@ export default async (req, context) => {
 export const _internal = {
   clean, buildDataBlock, buildSystemPrompt, validateMove, pickupsSpent,
   REPORT_MOVE_TOOL, frame, sseEvents, toolCollector, MODEL, MAX_TOKENS, STREAM_CAP_MS,
-  MOVE_TOOLS, MAX_MOVE_TOOL_ROUNDS, dataUsedFor,
+  MOVE_TOOLS, MAX_MOVE_TOOL_ROUNDS, dataUsedFor, reviewMove, settleMove, openRosterSpots,
 };

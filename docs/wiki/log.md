@@ -26,3 +26,6 @@ Added league-links.md for personal links (league pass). Updated widget, function
 
 ## [2026-12-27] update | Matchup memory
 Added matchup-memory.md: Larry keeps his earlier advice for each matchup and explains a change of plan. Updated larrys-move, game-plan, chat, functions, decisions and open-work.
+
+## [2026-12-29] update | Move checks its drop and game days
+A pickup always names a drop, and what a Move says about game days is checked against the schedule (`netlify/shared/move-facts.mjs`). Updated larrys-move and matchup-memory.

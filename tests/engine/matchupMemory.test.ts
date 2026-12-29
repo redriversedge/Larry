@@ -286,10 +286,12 @@ describe("one memory per matchup, team and person", () => {
 
   it("never shows one person's advice to another", async () => {
     const mine = device();
-    answers = [move(), move({ headline: "Different team." })];
+    const theirs = { type: "add_drop", action: "Add Blocks Streamer, drop Rival Wing", reason: "Blocks are close.", players: { in: "Blocks Streamer", out: "Rival Wing" } };
+    answers = [move(), move({ headline: "Different team.", actions: [theirs] })];
     await mine.ask();
     // Another manager in the same league, on his own device and team.
     const other = league();
+    other.teams[1]!.players.push(player(4, "Rival Wing", { onTeamId: 4 }));
     other.espn.swid = "{BBBBBBBB-1111-2222-3333-444444444444}";
     other.myTeam = { teamId: 4, players: other.teams[1]!.players, matchupAcquisitionsUsed: 0 } as any;
     other.matchup.opponentTeamId = 10;
@@ -432,5 +434,73 @@ describe("chat knows the Move and the Game Plan", () => {
     const text = told(d);
     expect(text).toContain("GAME PLAN THIS WEEK: Old plan.");
     expect(text).not.toContain("not written yet");
+  });
+});
+
+// Dec 29 2026: the morning Move named a pickup and no drop, and Check again
+// kept it. The afternoon one gave a day off the schedule does not have, and
+// the memory passed it on. Neither may become the plan.
+describe("a wrong answer does not become the plan", () => {
+  // Bench Wing (ATL) plays Wednesday and Friday. It is Monday.
+  function days() {
+    const s = league();
+    s.scheduleLookup = { 1: ["2026-12-21", "2026-12-23", "2026-12-25"].map((date) => ({ date, timeLocal: "7:00 PM", opponent: "BOS", isHome: true })) } as any;
+    s.allPlayers.forEach((p: any) => { p.nbaTeam = "ATL"; p.schedule = s.scheduleLookup[1]; });
+    return s;
+  }
+  const dayOff = { type: "add_drop", action: "Add Steals Streamer, drop Bench Wing", reason: "Bench Wing has no game Wednesday.", players: { in: "Steals Streamer", out: "Bench Wing" } };
+
+  it("asks once more when a pickup names no drop, and shows the finished answer", async () => {
+    const d = device();
+    answers = [move({ actions: undefined }), move()];
+    const html = await d.ask();
+    expect(html).toContain("drop Bench Wing");
+    expect(prompts).toHaveLength(2);
+    expect(answers).toHaveLength(0);
+  });
+
+  it("keeps nothing when the second answer is unfinished too", async () => {
+    const d = device();
+    answers = [move({ actions: undefined }), move({ actions: undefined }), move()];
+    const html = await d.ask();
+    expect(html).toContain("not who to drop");
+    expect(html).not.toContain("Add Steals Streamer");
+    expect(d.MatchupMemory.lastMove(false)).toBeNull();
+    // The next tap is a real new question, not "nothing has changed".
+    expect(await d.ask()).toContain("drop Bench Wing");
+    expect(prompts).toHaveLength(3);
+  });
+
+  it("shows the real games, and passes only the true reason to chat and the next plan", async () => {
+    const d = device(days());
+    answers = [move({ actions: [dayOff] }), move({ actions: [dayOff] })];
+    const html = await d.ask();
+    expect(prompts).toHaveLength(2);
+    expect(html).not.toContain("no game Wednesday");
+    expect(html).toContain("Bench Wing 3 (Mon, Wed, Fri)");
+    const told = JSON.stringify(d.MatchupMemory.forChat()) + JSON.stringify(d.MatchupMemory.forPrompt("plan", false, [])) + JSON.stringify(d.S.matchupMemory);
+    expect(told).not.toContain("no game Wednesday");
+    expect(chat.buildSystemPrompt(d.chatContext())).toContain("Bench Wing 3 (Mon, Wed, Fri)");
+  });
+
+  it("does not lean on a Move saved before the checks existed", async () => {
+    const d = device();
+    answers = [move({ actions: [{ ...dayOff, reason: "Bench Wing is off all week." }] }), move()];
+    await d.ask();
+    // As the version before this one stored it.
+    Object.values(d.S.matchupMemory).forEach((rec: any) => {
+      if (!rec || !rec.log) return;
+      if (rec.move) delete rec.move.result.checked;
+      rec.log.forEach((e: any) => { delete e.checked; });
+    });
+    d.S.analysisCache = {};
+    expect(d.card()).toContain("Get Larry's Move");
+    expect(chat.buildSystemPrompt(d.chatContext())).not.toContain("off all week");
+    await d.ask();
+    expect(prompts).toHaveLength(2);
+    // He is still told what he recommended, so he builds on it.
+    expect(prompts[1]).toContain("EARLIER ADVICE THIS MATCHUP");
+    expect(prompts[1]).toContain("Steals Streamer");
+    expect(prompts[1]).not.toContain("off all week");
   });
 });

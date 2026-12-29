@@ -55,6 +55,21 @@ var MatchupMemory = (function() {
 
   function get(key) { return (key && all()[key]) || null; }
 
+  // A Move from before Dec 30 2026 was never checked for a missing drop or
+  // against the schedule, and one of those told the owner a player was off
+  // on a day he played. Such a Move is not advice to stand by: the card asks
+  // again, and Claude is told what it recommended but not the reasons.
+  function checkedMove(rec) {
+    var m = rec && rec.move;
+    return m && m.result && m.result.checked ? m : null;
+  }
+
+  // One log entry, without the reasons nothing checked.
+  function trusted(e) {
+    if (e.from !== 'move' || e.checked) return e;
+    return Object.assign({}, e, { why: [], pivot: null });
+  }
+
   function ensure(key) {
     if (!key) return null;
     var m = all();
@@ -211,7 +226,7 @@ var MatchupMemory = (function() {
     var key = keyFor(next);
     var rec = get(key);
     var f = facts();
-    var prev = rec && ((rec[from] && rec[from].facts) || (rec.plan && rec.plan.facts) || (rec.move && rec.move.facts));
+    var prev = rec && ((rec[from] && rec[from].facts) || (rec.plan && rec.plan.facts) || (checkedMove(rec) && rec.move.facts));
     if (!f.win && !next && prev && prev.win) f.win = prev.win;
     return { key: key, facts: f };
   }
@@ -232,7 +247,7 @@ var MatchupMemory = (function() {
       did: (result.actions || []).map(function(a) { return a.action; }).slice(0, 3),
       // Kept so chat can still say why on Thursday about a move from Monday.
       why: (result.actions || []).map(function(a) { return String(a.reason || '').slice(0, 200); }).slice(0, 3),
-      pivot: result.pivot || null, win: snap.facts.win
+      pivot: result.pivot || null, win: snap.facts.win, checked: !!result.checked
     });
     rec.move = { at: rec.at, syncedAt: (S.espn && S.espn.lastSync) || '', facts: snap.facts, result: result };
     autosave();
@@ -270,8 +285,7 @@ var MatchupMemory = (function() {
 
   // ---------- reading ----------
   function lastMove(next) {
-    var rec = get(keyFor(next));
-    return rec && rec.move && rec.move.result ? rec.move : null;
+    return checkedMove(get(keyFor(next)));
   }
 
   function moveChanges(next) {
@@ -293,12 +307,12 @@ var MatchupMemory = (function() {
   function forPrompt(asking, next) {
     var rec = get(keyFor(next));
     if (!rec || !rec.log.length) return null;
-    var move = rec.move, plan = rec.plan;
+    var move = checkedMove(rec), plan = rec.plan;
     var since = [];
     if (move && (asking === 'move' || !plan || !plan.facts)) since = changes(move.facts, move.result);
     else if (plan && plan.facts) since = changes(plan.facts);
     return {
-      advice: rec.log.slice(-5).map(function(e) {
+      advice: rec.log.slice(-5).map(trusted).map(function(e) {
         return {
           when: whenLabel(e.at), from: e.from, headline: e.headline,
           goingFor: e.goingFor, lettingGo: e.lettingGo, did: e.did, win: e.win || null,
@@ -314,11 +328,11 @@ var MatchupMemory = (function() {
   function texts(list) { return list.map(function(c) { return c.text; }).slice(0, 8); }
 
   function moveForChat(rec) {
-    var m = rec && rec.move, r = m && m.result;
+    var m = checkedMove(rec), r = m && m.result;
     if (!r) return null;
     return {
       given: whenLabel(m.at), day: shortDayLabel(m.facts.planDate), headline: r.headline,
-      actions: (r.actions || []).map(function(a) { return { action: a.action, reason: a.reason, detail: a.detail }; }),
+      actions: (r.actions || []).map(function(a) { return { action: a.action, reason: a.reason, detail: a.detail, games: a.games }; }),
       read: (r.matchupRead || {}).summary || '', goingFor: r.goingFor || [],
       risks: r.risks || [], wouldChangeIf: r.wouldChangeIf || [], pivot: r.pivot || null,
       since: texts(changes(m.facts, r))
@@ -345,14 +359,14 @@ var MatchupMemory = (function() {
     var key = keyFor(false);
     if (!key) return null;
     var rec = get(key);
-    var shown = [rec && rec.move && 'move:' + rec.move.at, rec && rec.plan && 'plan:' + rec.plan.generatedAt];
+    var shown = [checkedMove(rec) && 'move:' + rec.move.at, rec && rec.plan && 'plan:' + rec.plan.generatedAt];
     return {
       move: moveForChat(rec),
       plan: planForChat(rec),
       // On the last night the card has moved on to the next matchup.
       nextMove: matchupPhase().nextMatchup ? moveForChat(get(keyFor(true))) : null,
       earlier: (rec ? rec.log : []).filter(function(e) { return shown.indexOf(e.from + ':' + e.at) < 0; })
-        .slice(-6).map(function(e) {
+        .slice(-6).map(trusted).map(function(e) {
           return { when: whenLabel(e.at), from: e.from, headline: e.headline, goingFor: e.goingFor,
             lettingGo: e.lettingGo, did: e.did, why: e.why || [], win: e.win || null, pivot: e.pivot };
         }),
@@ -374,8 +388,8 @@ var MatchupMemory = (function() {
   // feature asking, whose latest advice is already on screen.
   function historyHtml(from, next) {
     var rec = get(keyFor(next));
-    var shown = rec && (from === 'plan' ? rec.plan && rec.plan.generatedAt : rec.move && rec.move.at);
-    var list = rec ? rec.log.filter(function(e) { return !(e.from === from && e.at === shown); }).reverse() : [];
+    var shown = rec && (from === 'plan' ? rec.plan && rec.plan.generatedAt : checkedMove(rec) && rec.move.at);
+    var list = rec ? rec.log.filter(function(e) { return !(e.from === from && e.at === shown); }).map(trusted).reverse() : [];
     if (!list.length) return '';
     return '<div class="mm-history">' + list.map(function(e) {
       return '<div class="mm-row"><span>' + esc(whenLabel(e.at)) + '</span><span>' +

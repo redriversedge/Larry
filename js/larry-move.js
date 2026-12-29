@@ -30,6 +30,7 @@ function larryMoveHash(obj) {
 function larryMovePlansNext() { return matchupPhase().nextMatchup; }
 
 function larryMoveCache() {
+  // lastMove leaves out a Move that never went through the server's checks.
   var m = MatchupMemory.lastMove(larryMovePlansNext());
   return m ? { result: m.result, syncedAt: m.syncedAt } : null;
 }
@@ -293,6 +294,37 @@ function larryMovePlan() {
   };
 }
 
+// Every NBA team's game days across the dates a Move can talk about, so the
+// server can check what Larry says about who plays when
+// (netlify/shared/move-facts.mjs). Not part of the prompt. Null when the
+// schedule has not loaded: no check is better than a wrong one.
+function larryMoveSchedule() {
+  var lookup = S.scheduleLookup || {};
+  var ids = Object.keys(lookup);
+  if (!ids.length) return null;
+  var ph = matchupPhase();
+  var today = localDateStr(new Date());
+  var now = new Date();
+  var tomorrow = localDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+  var win = getMatchupWindow() || {};
+  var next = ph.nextMatchup && ESPNSync.windowForMatchup
+    ? (ESPNSync.windowForMatchup((S.league.currentMatchupPeriod || 0) + 1) || {}) : win;
+  var start = win.startStr || today;
+  var end = win.endStr || today;
+  var planTo = next.endStr || ph.planDate;
+  var from = start < today ? start : today;
+  var to = [end, planTo, tomorrow].sort().pop();
+  var teams = {};
+  ids.forEach(function(tid) {
+    var abbr = ESPN_TEAM_MAP[tid];
+    if (!abbr) return;
+    teams[abbr] = (lookup[tid] || []).filter(function(g) {
+      return g && g.date >= from && g.date <= to;
+    }).map(function(g) { return g.date; });
+  });
+  return { from: from, to: to, start: start, end: end, planFrom: ph.planDate, planTo: planTo, teams: teams };
+}
+
 function buildLarryMovePayload() {
   // Same reason as buildChatContext: a sync clears the rank cache and only
   // render paths recompute it, so tapping the Move button first after a
@@ -409,6 +441,9 @@ function buildLarryMovePayload() {
       }
     },
     timing: larryMoveTiming(),
+    schedule: larryMoveSchedule(),
+    // This app can send a rejected answer back for a second try.
+    canRedo: true,
     plan: larryMovePlan(),
     // The week's Game Plan (Matchup tab), so today's move is its next step.
     gamePlan: (typeof GamePlan !== 'undefined') ? GamePlan.summary() : null,
@@ -421,6 +456,7 @@ function buildLarryMovePayload() {
       var e = Engines.enrichPlayer(p);
       return {
         name: e.name,
+        team: e.nbaTeam,
         pos: e.positions || [],
         injury: Engines.normalizeInjuryStatus(e.injuryStatus),
         gamesLeftThisWeek: e.gamesRemaining || 0,
@@ -495,7 +531,7 @@ function askLarryMove(again) {
 // answer take longer than Netlify's 10-second limit on a buffered reply.
 // The card is structured, so the client simply waits for the whole stream.
 function parseLarryMoveStream(text) {
-  var out = { move: null, error: '', tools: null, assistant: null };
+  var out = { move: null, error: '', tools: null, assistant: null, redo: null };
   String(text || '').split('\n').forEach(function(line) {
     if (!line.trim()) return;
     var obj;
@@ -505,6 +541,7 @@ function parseLarryMoveStream(text) {
       out.tools = obj.tools;
       out.assistant = Array.isArray(obj.assistant) ? obj.assistant : [];
     }
+    if (obj && obj.redo) out.redo = obj.redo;
     if (obj && obj.error && !out.move) out.error = String(obj.error);
   });
   return out;
@@ -522,6 +559,15 @@ function postLarryMoveRounds(payload) {
   function round() {
     payload.toolTurns = toolTurns;
     return postLarryMove(payload, 1).then(function(data) {
+      // The answer failed a check on the server (a pickup without a drop, or
+      // game days the schedule contradicts). Larry gets one more try, with
+      // what was wrong; the server never asks for a second one.
+      if (data.redo && !payload.redo) {
+        payload.redo = data.redo;
+        _larryMoveStatus = 'Double-checking the schedule and the roster...';
+        renderLarryMoveCard();
+        return round();
+      }
       if (data.move || !data.tools || toolTurns.length >= LARRY_MOVE_MAX_TOOL_ROUNDS) return data;
       var labels = data.tools.map(function(c) { return ChatTools.label(c.name); });
       _larryMoveStatus = labels.filter(function(l, i) { return labels.indexOf(l) === i; }).join(', ') + '...';
@@ -549,6 +595,7 @@ function postLarryMove(payload, retriesLeft) {
       if (res.ok) {
         var parsed = parseLarryMoveStream(text);
         if (parsed.move) return { move: parsed.move };
+        if (parsed.redo) return { redo: parsed.redo };
         if (parsed.tools) return { tools: parsed.tools, assistant: parsed.assistant };
         throw new Error(parsed.error || 'Larry did not return an answer.');
       }
@@ -661,7 +708,10 @@ function larryMoveCardHtml() {
         'onclick="toggleLarryMoveDetail(this, \'' + detailId + '\')">';
       html += '<span class="larry-move-icon">' + icon + '</span>';
       html += '<span class="larry-move-text"><strong>' + esc(a.action) + '</strong>';
-      html += '<span class="text-xs muted">' + esc(a.reason) + '</span></span>';
+      html += '<span class="text-xs muted">' + esc(a.reason) + '</span>';
+      // From the schedule, not from the model. Skipped when it is the reason.
+      if (a.games && a.games !== a.reason) html += '<span class="text-xs muted">' + esc(a.games) + '</span>';
+      html += '</span>';
       html += '<span class="larry-move-chevron">\u{203A}</span>';
       html += '</button>';
       html += '<div class="larry-move-detail" id="' + detailId + '" hidden>' +
