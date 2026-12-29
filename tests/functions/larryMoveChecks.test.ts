@@ -170,7 +170,7 @@ describe("one more try", () => {
       method: "POST", body: JSON.stringify(b),
       headers: { origin: "https://larrybball.netlify.app", "x-nf-client-connection-ip": "10.7.0." + (++ip) },
     }), {});
-    return (await res.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    return (await res.text()).split("\n").filter(Boolean).map((l: string) => JSON.parse(l));
   }
   const bad = answer({ actions: undefined });
 

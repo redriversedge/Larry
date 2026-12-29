@@ -245,7 +245,7 @@ export function findPlayer(facts, name) {
   return hit.length ? hit[0].player : null;
 }
 
-// "Jakob Poeltl 3 (Wed, Fri, Sun)", or '' when his schedule is not known.
+// "Karl Dropman 3 (Wed, Fri, Sun)", or '' when his schedule is not known.
 export function gamesLeft(facts, p) {
   const s = facts.schedule;
   const from = DATE.test(String(s.planFrom || '')) ? s.planFrom : facts.today;
