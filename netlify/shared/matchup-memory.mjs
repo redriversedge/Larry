@@ -93,7 +93,7 @@ function moveLines(title, m) {
   (Array.isArray(m.actions) ? m.actions : []).slice(0, 3).forEach((a) => {
     if (!a || typeof a !== 'object') return;
     lines.push('  - ' + text(a.action, 200) + ' | why: ' + (text(a.reason, 300) || 'no reason given') +
-      (a.detail ? ' ' + text(a.detail, 320) : ''));
+      (a.detail ? ' ' + text(a.detail, 320) : '') + (a.games ? ' | ' + text(a.games, 200) : ''));
   });
   const going = catList(m.goingFor);
   if (going.length) lines.push('  going for: ' + going.join(', '));
