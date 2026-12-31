@@ -55,18 +55,19 @@ var MatchupMemory = (function() {
 
   function get(key) { return (key && all()[key]) || null; }
 
-  // A Move from before Dec 30 2026 was never checked for a missing drop or
-  // against the schedule, and one of those told the owner a player was off
-  // on a day he played. Such a Move is not advice to stand by: the card asks
+  // How far the server checked a Move: 1 is drops and game days (Dec 30
+  // 2026), 2 is also injured players and unnamed pickups (Dec 31 2026).
+  // Before each, a real Move told the owner something untrue. Such a Move is not advice to stand by: the card asks
   // again, and Claude is told what it recommended but not the reasons.
+  var CHECKS = 2;
   function checkedMove(rec) {
     var m = rec && rec.move;
-    return m && m.result && m.result.checked ? m : null;
+    return m && m.result && m.result.checked >= CHECKS ? m : null;
   }
 
   // One log entry, without the reasons nothing checked.
   function trusted(e) {
-    if (e.from !== 'move' || e.checked) return e;
+    if (e.from !== 'move' || e.checked >= CHECKS) return e;
     return Object.assign({}, e, { why: [], pivot: null });
   }
 
@@ -247,7 +248,7 @@ var MatchupMemory = (function() {
       did: (result.actions || []).map(function(a) { return a.action; }).slice(0, 3),
       // Kept so chat can still say why on Thursday about a move from Monday.
       why: (result.actions || []).map(function(a) { return String(a.reason || '').slice(0, 200); }).slice(0, 3),
-      pivot: result.pivot || null, win: snap.facts.win, checked: !!result.checked
+      pivot: result.pivot || null, win: snap.facts.win, checked: Number(result.checked) || 0
     });
     rec.move = { at: rec.at, syncedAt: (S.espn && S.espn.lastSync) || '', facts: snap.facts, result: result };
     autosave();

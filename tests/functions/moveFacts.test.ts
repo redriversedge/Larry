@@ -4,7 +4,7 @@
 // tomorrow". He played the next day. Invented players on real NBA teams.
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- .mjs has no type declarations
-import { falseGameClaims, findPlayer, gamesLeft, moveFacts, withoutFalseClaims } from "../../netlify/shared/move-facts.mjs";
+import { falseGameClaims, findPlayer, gamesLeft, injuredClaims, moveFacts, withoutFalseClaims } from "../../netlify/shared/move-facts.mjs";
 
 // Tuesday, day 2 of a Monday to Sunday matchup.
 const ctx = {
@@ -88,5 +88,56 @@ describe("statements the schedule contradicts", () => {
   it("writes the games line from the schedule", () => {
     expect(gamesLeft(facts, findPlayer(facts, "Dropman"))).toBe("Karl Dropman 3 (Wed, Fri, Sun)");
     expect(gamesLeft(facts, findPlayer(facts, "Pickett"))).toBe("Marcus Pickett Jr. 4 (Tue, Thu, Sat, Sun)");
+  });
+});
+
+// Dec 31 2026: "Your active players (nine names) are already starting and
+// all have games today." Two of the nine were out. Invented names again.
+describe("players who are out counted as playing", () => {
+  const league = moveFacts({
+    today: "2026-12-29",
+    myRoster: [
+      { name: "Karl Dropman", team: "TOR", injury: "ACTIVE" },
+      { name: "Hurt Wingman", team: "ORL", injury: "OUT" },
+      { name: "Irwin Reserve", team: "SAS", injury: "OUT", slot: "IR" },
+      { name: "Gus Maybe", team: "SAC", injury: "GTD" },
+    ],
+    // Shares a last name with the owner's injured player.
+    freeAgents: [{ name: "Other Wingman", team: "SAC", injury: "ACTIVE" }],
+  }, []);
+  const who = (t: string) => injuredClaims(t, league).map((f: any) => f.player.name).sort();
+
+  const wrong: [string, string[]][] = [
+    ["Your active players (Dropman, Reserve, Stranger, Wingman) are already starting and all have games today; nothing on the bench beats them.", ["Hurt Wingman", "Irwin Reserve"]],
+    ["Start Dropman and Hurt Wingman tonight.", ["Hurt Wingman"]],
+    ["Hurt Wingman plays tonight.", ["Hurt Wingman"]],
+    ["Dropman, Maybe and Reserve are healthy and in your lineup.", ["Irwin Reserve"]],
+    ["Wait on the wire until Friday; Reserve is starting.", ["Irwin Reserve"]],
+    ["Your healthy starters are Dropman, Reserve and Maybe.", ["Irwin Reserve"]],
+  ];
+  wrong.forEach(([t, names]) => it("catches: " + t, () => expect(who(t)).toEqual(names)));
+
+  const right = [
+    "Hurt Wingman is out, so start Dropman.",
+    "Wingman and Reserve are out.",
+    "Start Dropman over Hurt Wingman.",
+    "Start Dropman for Hurt Wingman tonight.",
+    "Hurt Wingman does not play tonight.",
+    "Drop Hurt Wingman, start Dropman.",
+    "Bench Hurt Wingman and start Dropman.",
+    "Reserve could return Friday, so keep him in the IR slot.",
+    "If Hurt Wingman plays, bench Maybe.",
+    "Dropman plays instead of Hurt Wingman.",
+    "Hurt Wingman is starting to practice.",
+    "Hurt Wingman has two games left this week.",
+    "Other Wingman plays tonight.",
+    "Maybe is starting tonight.",
+    "Move Hurt Wingman to IR.",
+    "Dropman starts, Hurt Wingman sits.",
+  ];
+  right.forEach((t) => it("leaves alone: " + t, () => expect(who(t)).toEqual([])));
+
+  it("takes the sentence out and keeps the rest", () => {
+    expect(withoutFalseClaims("Boards are close. Hurt Wingman plays tonight. Add a big.", league)).toBe("Boards are close. Add a big.");
   });
 });

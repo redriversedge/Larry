@@ -33,7 +33,7 @@ function sse(obj: any): string {
 const GOOD_INPUT = {
   headline: "Add the stealer, drop the dead roster spot.",
   noMove: false,
-  actions: [{ type: "add_drop", action: "Add A, drop B", reason: "Steals are close." }],
+  actions: [{ type: "add_drop", action: "Add Some Stealer, drop B", reason: "Steals are close." }],
   matchupRead: { summary: "You lead 4 of 5.", winning: ["REB"], close: ["STL"], losing: [] },
   confidence: "medium",
 };

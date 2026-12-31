@@ -49,7 +49,7 @@ describe("a pickup says who to drop", () => {
     const { review, settled } = run(answer());
     expect(review.kinds).toEqual([]);
     expect(settled.actions[0].games).toBe("Games left: Marcus Pickett 4 (Tue, Thu, Sat, Sun), Karl Dropman 3 (Wed, Fri, Sun)");
-    expect(settled.checked).toBe(1);
+    expect(settled.checked).toBe(2);
   });
 
   // Every shape that used to print a pickup headline over an empty list.
@@ -149,6 +149,82 @@ describe("game days match the schedule", () => {
     expect(buildSystemPrompt(body())).toContain("Every add names who to drop");
     expect(REPORT_MOVE_TOOL.input_schema.required).toContain("actions");
   });
+});
+
+describe("nobody who is out is counted as playing", () => {
+  const hurt = () => { const b = body(); b.myRoster.push(player("Hurt Wingman", "SAC", { injury: "OUT", gamesToday: true, slot: "SF" })); b.league.startingSlots = 2; return b; };
+  // The real answer's shape, Dec 31 2026.
+  const lineup = { type: "lineup", action: "Let tonight's games play out, no lineup changes needed today", reason: "Your active players (Starter, Wingman) are already starting and all have games today." };
+  const real = (over: any = {}) => answer({ headline: "Lineup is in good shape today.", actions: [lineup], ...over });
+
+  it("sends the answer back with who is out", () => {
+    const { review } = run(real(), hurt());
+    expect(review.kinds).toEqual(["injury"]);
+    expect(review.notes[0]).toContain("Hurt Wingman");
+  });
+
+  it("puts who is out in place of the reason if it comes back again", () => {
+    const { settled } = run(real(), hurt());
+    expect(settled.actions[0].reason).toBe("Do not count on Hurt Wingman: out right now.");
+    expect(settled.actions[0].action).toContain("no lineup changes");
+  });
+
+  it("does not show a lineup that starts him", () => {
+    const { settled } = run(answer({ headline: "Start Hurt Wingman tonight.", actions: [{ type: "lineup", action: "Start Hurt Wingman tonight", reason: "Rebounds." }] }), hurt());
+    expect(JSON.stringify(settled)).not.toContain("Start Hurt Wingman");
+  });
+
+  it("tells the model he does not play, even when his team does", () => {
+    const line = buildDataBlock(hurt()).split("\n").find((l: string) => l.startsWith("- Hurt Wingman"));
+    expect(line).toContain("DOES NOT PLAY, HE IS OUT (his team has a game today)");
+    expect(line).not.toContain("PLAYS TODAY");
+    expect(buildDataBlock(hurt())).toMatch(/- Steady Starter .*PLAYS TODAY/);
+  });
+});
+
+describe("a promised pickup has a name", () => {
+  const lineup = (over: any = {}) => ({ type: "lineup", action: "Leave the lineup as it is", reason: "Everyone healthy plays.", ...over });
+  const promise = "Lineup is in good shape today; the real move is tomorrow's pickup to shore up rebounds for the stretch run.";
+
+  it("rejects one promised in the headline, and never shows it", () => {
+    const { review, settled } = run(answer({ headline: promise, actions: [lineup()] }));
+    expect(review.kinds).toEqual(["drop"]);
+    expect(settled.headline).toBe("Leave the lineup as it is");
+    expect(run(answer({ headline: promise, actions: [] })).settled).toBeNull();
+  });
+
+  it("rejects one promised further down", () => {
+    const { review, settled } = run(answer({ headline: "Hold the lineup.", actions: [lineup({ detail: "Rebounds are close. Make a pickup for Friday." })] }));
+    expect(review.kinds).toEqual(["drop"]);
+    expect(settled.actions[0].detail).toBe("Rebounds are close.");
+  });
+
+  it("accepts the same headline when the add is in the actions", () => {
+    const { review, settled } = run(answer({ headline: promise, actions: [lineup(), add()] }));
+    expect(review.kinds).toEqual([]);
+    expect(settled.headline).toBe(promise);
+    expect(settled.actions[1].action).toBe("Add Marcus Pickett, drop Karl Dropman");
+  });
+
+  it("rejects an add that names only the kind of player", () => {
+    const vague = add({ action: "Add a rebounding big, drop Karl Dropman", players: { in: "a rebounding big", out: "Karl Dropman" } });
+    const { review, settled } = run(answer({ headline: "Go get boards.", actions: [vague] }));
+    expect(review.kinds).toEqual(["drop"]);
+    expect(settled).toBeNull();
+  });
+
+  it("puts a name that is only in the fields into the words", () => {
+    const vague = add({ action: "Add a rebounding big, drop Karl Dropman" });
+    expect(run(answer({ actions: [vague] })).settled.actions[0].action).toBe("Add Marcus Pickett, drop Karl Dropman");
+  });
+
+  it("accepts a player Larry looked up that the payload does not hold", () => {
+    const other = add({ action: "Add Ren\u00e9 Lookup, drop Karl Dropman", players: { out: "Karl Dropman" } });
+    expect(run(answer({ headline: "Go get boards.", actions: [other] })).review.kinds).toEqual([]);
+  });
+
+  ["Save your last pickup for Saturday.", "No pickup is worth it today.", "Hold off, your pickups are better kept.", "Wait for tonight before you use a pickup.", "You have 2 pickups left."].forEach((t) =>
+    it("leaves alone: " + t, () => expect(run(answer({ headline: t, actions: [lineup()] })).review.kinds).toEqual([])));
 });
 
 describe("one more try", () => {

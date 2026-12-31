@@ -45,7 +45,7 @@ const MODEL = process.env.ANTHROPIC_MOVE_MODEL || process.env.ANTHROPIC_MODEL ||
 import { CHAT_TOOLS, normalizeAppToolTurns } from '../shared/app-tools.mjs';
 import { checkDailyCap, DAILY_CAP_MESSAGE } from '../shared/daily-cap.mjs';
 import { saveWidgetMove } from '../shared/widget-move.mjs';
-import { addDays, dayLabel, falseGameClaims, findPlayer, gamesLeft, moveFacts, withoutFalseClaims } from '../shared/move-facts.mjs';
+import { addDays, dayLabel, falseGameClaims, findPlayer, gamesLeft, injuredClaims, isOut, moveFacts, withoutFalseClaims } from '../shared/move-facts.mjs';
 import { GOING_FOR_SCHEMA, MEMORY_RULES, memoryLines, PIVOT_SCHEMA, reconcile } from '../shared/matchup-memory.mjs';
 
 // Larry's Move can ask the app for more than the payload holds, the same way
@@ -216,7 +216,10 @@ function rosterLine(p, cats, day) {
   if (Array.isArray(p.gameDays) && p.gameDays.length) {
     line += ' (' + p.gameDays.slice(0, 14).map(day).filter(Boolean).join(', ') + ')';
   }
-  line += bool(p.gamesToday) ? ' | PLAYS TODAY' : ' | no game today';
+  // An injured player's line used to say PLAYS TODAY whenever his team did,
+  // and Move counted two of them as starting (Dec 31 2026).
+  if (isOut({ status: p.injury }) || isOut({ status: p.rawInjury })) line += ' | DOES NOT PLAY, HE IS OUT' + (bool(p.gamesToday) ? ' (his team has a game today)' : '');
+  else line += bool(p.gamesToday) ? ' | PLAYS TODAY' : ' | no game today';
   if (p.gameToday && typeof p.gameToday === 'object') {
     line += ' (' + (bool(p.gameToday.home) ? 'vs ' : '@ ') +
       clean(p.gameToday.opp, 8) +
@@ -475,7 +478,7 @@ ${memoryLines(c.memory).length ? '\n' + MEMORY_RULES + '\n' : ''}
 HARD RULES, in priority order. These are not suggestions.
 1. NEVER recommend adding a player whose status is OUT, SUSPENSION or INJURY_RESERVE.
 2. Only drop players listed under DROPPABLE. Never drop anyone ranked inside Larry's top 75: that is the manager's core, and streaming does not justify it.
-2a. Every add names who to drop, in the action text and in players.out, unless ROSTER SPOTS says one is open. A pickup in the headline must also be in actions.
+2a. Every add names who to drop, in the action text and in players.out, unless ROSTER SPOTS says one is open. A pickup you mention, for today or for tomorrow, must be in actions with both names. If you have no player to name, do not promise a pickup.
 2b. Stream hard for categories still in play: fill open starting slots and replace players who do not play on the plan day. Never spend a pickup on a category that is not in play.
 2c. A free agent marked ON WAIVERS is a claim, not an instant add; say so, and do not count his games before he clears.
 3. Respect the pickup limits. ${limitReached
@@ -483,7 +486,7 @@ HARD RULES, in priority order. These are not suggestions.
     : 'If a move would spend their last pickup of the matchup, say so explicitly.'}
 4. Only propose an IR move for a player marked IR ELIGIBLE, and only when an IR slot is free.
 5. Only move a player INTO the starting lineup if his line says PLAYS TODAY. A player with no game today scores nothing from a starting slot, so starting him over someone who plays today throws stats away. Never do it.
-5b. A player who is OUT or SUSPENDED does not play. Never suggest starting one, or moving one out of IR to "get stats".
+5b. A player who is OUT or SUSPENDED does not play. Never suggest starting one, or moving one out of IR to "get stats". Never count him among the players who start, are active or have a game.
 6. Never say a category is decided, conceded or punted while the matchup is EARLY (see MATCHUP PROGRESS). Early on, an underdog category is still in play; say how big the gap is instead.
 7. ${countingOnly ? 'Every category in this league is a counting stat. Do not talk about shooting nights or percentages.' : 'Talk about each category in its own terms: counting stats add up over games, percentages move on makes and attempts.'}
 8. ${lockRule}
@@ -753,8 +756,9 @@ function validateMove(rawInput, ctx) {
 
 // ---------- checks on the finished answer ----------
 //
-// Two things the card must not get wrong: a pickup says who to drop, and
-// what it says about game days is what the schedule says. reviewMove finds
+// Three things the card must not get wrong: a pickup names who to add and
+// who to drop, what it says about game days is what the schedule says, and
+// nobody who is out is counted as playing. reviewMove finds
 // the problems, the handler gives the model one more try with them spelled
 // out, and settleMove deals with whatever is still wrong after that. Which
 // player to pick up or drop stays the model's call throughout.
@@ -762,6 +766,11 @@ function validateMove(rawInput, ctx) {
 const PICKUP_START = /^\s*(?:pick(?:ing)? up|add|grab|stream|claim)\b/i;
 const PICKUP_WORD = /\b(?:pick(?:ing)? up|add|grab|stream|claim)\b/i;
 const NOT_A_PICKUP = /\b(?:don't|do not|no need|nobody|no one|hold off|wait|not worth|avoid|skip|instead of adding|rather than|nothing today|no move|sit tight|stand pat|stay put)\b/i;
+
+// A pickup promised as a noun: "the real move is tomorrow's pickup" (Dec 31
+// 2026) named nobody and passed for a plain lineup answer.
+const PROMISE = /\b(?:tomorrow|tonight|today|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:'s)? (?:\w+ ){0,2}pick-?ups?\b|\b(?:make|plan|use|spend|target|line up|is|need|want|get) (?:[\w']+ ){0,5}pick-?ups?\b|\bpick-?up (?:to|for|that|who|tomorrow|tonight|today|on|before)\b/i;
+const NO_PROMISE = /\b(?:no|not|none|nobody|save|saving|hold|holding|keep|keeping|without|spent|already|instead|skip|waste|burn|wait|limit)\b|n't\b/i;
 
 const isAdd = (a) => a.type === 'add_drop' || a.type === 'stream';
 
@@ -775,6 +784,29 @@ function freeAdds(move, ctx) {
 function headlinePickup(text, facts) {
   if (!PICKUP_WORD.test(text) || NOT_A_PICKUP.test(text)) return false;
   return PICKUP_START.test(text) || facts.mentions(text).some((m) => !m.player.mine);
+}
+
+// Does a text promise a pickup? Only asked when no add is in the actions.
+function promisesPickup(text) {
+  return String(text || '').split(/[.;!]/).some((part) => PROMISE.test(part) && !NO_PROMISE.test(part));
+}
+// The same text without the promise.
+function withoutPromise(text) {
+  if (!promisesPickup(text)) return text;
+  return String(text).split(/(?<=[.;!])\s+/).filter((part) => !promisesPickup(part)).join(' ').replace(/;$/, '.').trim();
+}
+
+// The player this add brings in, or '' when it does not say. A name the
+// request does not know still counts: Larry may have looked him up.
+function addOf(a, facts) {
+  const given = a.players && a.players.in ? a.players.in : '';
+  const known = given ? findPlayer(facts, given) : null;
+  if (known) return known.mine ? '' : known.name;
+  if (/^\p{Lu}[\p{L}'.-]*(?: \p{Lu}[\p{L}'.-]*)+$/u.test(given)) return given;
+  const inText = facts.mentions(a.action).map((x) => x.player).find((p) => !p.mine);
+  if (inText) return inText.name;
+  const m = /\b(?:[Pp]ick up|[Aa]dd|[Gg]rab|[Ss]tream|[Cc]laim) (\p{Lu}[\p{L}'.-]*(?: \p{Lu}[\p{L}'.-]*)+)/u.exec(a.action);
+  return m && !facts.mentions(m[1]).length ? m[1] : '';
 }
 
 // The roster player this add drops, or '' when it does not say.
@@ -807,18 +839,27 @@ function statements(move, facts) {
   return out;
 }
 
+// Where a promise of a pickup would be read as the plan.
+function pickupTexts(move) {
+  return [move.matchupRead.summary].concat(...move.actions.map((a) => [a.action, a.reason, a.detail]));
+}
+
 // What is wrong with a validated Move:
-//   { kinds: ['drop', 'days'], notes: [what to tell the model] }
+//   { kinds: ['drop', 'days', 'injury'], notes: [what to tell the model] }
 function reviewMove(move, ctx, facts) {
   const kinds = [];
   const notes = [];
   const open = freeAdds(move, ctx);
   const adds = move.actions.filter(isAdd);
   const noDrop = adds.filter((a) => !dropOf(a, facts)).slice(open);
-  const missing = !adds.length && headlinePickup(move.headline, facts);
+  const missing = !adds.length && (headlinePickup(move.headline, facts) || promisesPickup(move.headline));
+  const promised = !adds.length && !missing && pickupTexts(move).some(promisesPickup);
+  const noAdd = adds.filter((a) => !addOf(a, facts));
+  if (promised) notes.push('You mention a pickup, but actions has no add for it. Give the add as an action with players.in and players.out, or leave the pickup out.');
+  noAdd.forEach((a) => notes.push('"' + a.action + '" does not name the player to add. Name one free agent in the action and in players.in, or leave the pickup out.'));
   if (missing) notes.push('The headline tells him to pick someone up, but actions has no add for it. Give the add as an action with players.in and players.out, or change the headline.');
   noDrop.forEach((a) => notes.push('"' + a.action + '" does not say who to drop, and the roster is full. Name one player from DROPPABLE in the action and in players.out.'));
-  if (missing || noDrop.length) kinds.push('drop');
+  if (missing || promised || noAdd.length || noDrop.length) kinds.push('drop');
 
   const wrong = [];
   statements(move, facts).forEach(([t, about]) => falseGameClaims(t, facts, about).forEach((f) => {
@@ -827,7 +868,21 @@ function reviewMove(move, ctx, facts) {
   wrong.slice(0, 5).forEach((f) => notes.push('"' + clean(f.sentence, 300) + '" does not match the schedule. Games left: ' +
     gamesLeft(facts, f.player) + '. Decide again with the right days.'));
   if (wrong.length) kinds.push('days');
+
+  const hurt = [];
+  statements(move, facts).forEach(([t]) => injuredClaims(t, facts).forEach((f) => {
+    if (!hurt.some((w) => w.sentence === f.sentence && w.player === f.player)) hurt.push(f);
+  }));
+  hurt.slice(0, 5).forEach((f) => notes.push('"' + clean(f.sentence, 300) + '" counts ' + f.player.name + ' as playing, but he is out. Leave him out of it, and check whether his spot changes the advice.'));
+  if (hurt.length) kinds.push('injury');
   return { kinds, notes };
+}
+
+// In place of a reason that counted injured players: who is out.
+function outLine(texts, facts) {
+  const names = [];
+  texts.forEach((t) => injuredClaims(t, facts).forEach((f) => { if (names.indexOf(f.player.name) < 0) names.push(f.player.name); }));
+  return names.length ? 'Do not count on ' + names.join(' or ') + ': out right now.' : '';
 }
 
 // The Move as the card gets it, or null when what is left is not advice.
@@ -835,8 +890,9 @@ function reviewMove(move, ctx, facts) {
 function settleMove(move, rawInput, ctx, facts) {
   let m = move;
   let open = freeAdds(m, ctx);
-  const missing = !m.actions.some(isAdd) && headlinePickup(m.headline, facts);
-  const actions = m.actions.filter((a) => !isAdd(a) || dropOf(a, facts) || open-- > 0);
+  const missing = !m.actions.some(isAdd) && (headlinePickup(m.headline, facts) || promisesPickup(m.headline));
+  const actions = m.actions.filter((a) => !isAdd(a) || (addOf(a, facts) && (dropOf(a, facts) || open-- > 0)))
+    .filter((a) => isAdd(a) || !promisesPickup(a.action) || m.actions.some(isAdd));
   let headline = m.headline;
   if (missing || actions.length < m.actions.length) {
     // The headline was about a pickup that is not on the card.
@@ -844,7 +900,9 @@ function settleMove(move, rawInput, ctx, facts) {
     headline = clean(actions[0].action, MAX_HEADLINE);
   }
 
-  const wrongIn = (t, about) => falseGameClaims(t, facts, about).length > 0;
+  const wrongIn = (t, about) => falseGameClaims(t, facts, about).length > 0 || injuredClaims(t, facts).length > 0;
+  // With no add on the card, nothing on it may promise one.
+  const honest = actions.some(isAdd) ? (t) => t : withoutPromise;
   if (m.pivot && [m.pivot.before, m.pivot.changed, m.pivot.now].some((t) => wrongIn(t))) {
     // Without its own explanation, reconcile() writes one from the numbers.
     m = validateMove(Object.assign({}, unwrapMove(rawInput), { pivot: undefined }), ctx) || m;
@@ -856,17 +914,19 @@ function settleMove(move, rawInput, ctx, facts) {
     const e = Object.assign({}, a);
     if (isAdd(a)) {
       const drop = dropOf(a, facts);
-      e.players = { in: (a.players && a.players.in) || '', out: drop };
+      const add = addOf(a, facts);
+      e.players = { in: add, out: drop };
       const dropped = drop ? findPlayer(facts, drop) : null;
-      if (dropped && !facts.mentions(a.action).some((x) => x.player === dropped)) e.action = clean(a.action.replace(/[.\s]+$/, '') + ', drop ' + drop, 200);
+      if (e.action.indexOf(add) < 0 && !facts.mentions(a.action).some((x) => x.player.name === add)) e.action = clean('Add ' + add + (drop ? ', drop ' + drop : ''), 200);
+      if (dropped && !facts.mentions(e.action).some((x) => x.player === dropped)) e.action = clean(e.action.replace(/[.\s]+$/, '') + ', drop ' + drop, 200);
       const added = e.players.in ? findPlayer(facts, e.players.in) : null;
       const line = [added, dropped].filter(Boolean).map((p) => gamesLeft(facts, p)).filter(Boolean).join(', ');
       e.games = line ? 'Games left: ' + line : '';
       if (!drop) e.games = (e.games ? e.games + '. ' : '') + (openRosterSpots(ctx) ? 'No drop needed: you have an open roster spot.' : 'No drop needed: the IR move opens a spot.');
     }
     if (wrongIn(e.action, about)) e.action = withoutFalseClaims(e.action, facts, about) || clean([e.players && e.players.in ? 'Add ' + e.players.in : '', e.players && e.players.out ? 'drop ' + e.players.out : ''].filter(Boolean).join(', '), 200);
-    e.reason = withoutFalseClaims(a.reason, facts, about) || e.games || '';
-    e.detail = withoutFalseClaims(a.detail, facts, about);
+    e.reason = honest(withoutFalseClaims(a.reason, facts, about)) || e.games || outLine([a.reason, a.action], facts);
+    e.detail = honest(withoutFalseClaims(a.detail, facts, about));
     return e;
   }).filter((a) => a.action);
 
@@ -878,12 +938,13 @@ function settleMove(move, rawInput, ctx, facts) {
     // the card hides the actions of a no-move answer.
     noMove: kept.some(isAdd) ? false : m.noMove || !kept.length,
     actions: kept,
-    matchupRead: Object.assign({}, m.matchupRead, { summary: withoutFalseClaims(m.matchupRead.summary, facts) || headline }),
+    matchupRead: Object.assign({}, m.matchupRead, { summary: honest(withoutFalseClaims(m.matchupRead.summary, facts)) || headline }),
     risks: right(m.risks),
     wouldChangeIf: right(m.wouldChangeIf),
     // Tells the app this answer went through these checks. It does not lean
     // on a saved Move without it (js/matchup-memory.js).
-    checked: 1,
+    // 2: also checked for injured players and unnamed pickups.
+    checked: 2,
   });
 }
 
@@ -1204,7 +1265,7 @@ export default async (req, context) => {
         if (drafted && !move) {
           // Nothing is saved: not in the cache, the matchup memory or the
           // widget. An unfinished answer must not become the plan.
-          ctrl.enqueue(encoder.encode(frame({ error: 'Larry picked someone to add but not who to drop, so this answer was not kept. Try again.' })));
+          ctrl.enqueue(encoder.encode(frame({ error: 'Larry planned a pickup without naming who to add and who to drop, so this answer was not kept. Try again.' })));
         } else if (!move) {
           // Say why in the function log, so the next failure is diagnosable
           // from Netlify without reproducing it. No request content.

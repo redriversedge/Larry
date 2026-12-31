@@ -45,7 +45,7 @@ netlify/functions/larry-plan.mjs       -- Game Plan (streams)
 netlify/functions/recommend-explain.ts -- Two-sentence pickup rationale
 netlify/functions/matchup-memory.mjs   -- Matchup memory for a person's other devices
 netlify/shared/matchup-memory.mjs -- Memory lines for the prompts, pivots, record merging
-netlify/shared/move-facts.mjs  -- Checks what a Move says about game days against the schedule
+netlify/shared/move-facts.mjs  -- Checks what a Move says about game days and injured players
 netlify/shared/app-tools.mjs   -- Tool schemas and turn validation for chat and Move
 netlify/shared/daily-cap.mjs   -- Daily request caps in Netlify Blobs
 netlify/shared/league-pass.mjs -- League links: encryption, storage, the link cookie
