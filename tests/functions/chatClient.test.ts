@@ -84,7 +84,7 @@ function loadChat() {
   const fn = new Function(
     ...names,
     src + "\n; return {" + exported.map((n) => n + ": " + n).join(", ") +
-      ", state: function() { return { history: _chatHistory, error: _chatError, " +
+      ", state: function() { return { history: _chatHistory.map(function(m) { return { role: m.role, content: m.content }; }), error: _chatError, " +
       "canRetry: _chatCanRetry, sending: _chatSending, stream: _chatStream }; }" +
       ", reset: function() { _chatHistory = []; _chatError = ''; _chatCanRetry = false; " +
       "_chatSending = false; _chatStream = null; } };",

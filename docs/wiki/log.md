@@ -32,3 +32,6 @@ A pickup always names a drop, and what a Move says about game days is checked ag
 
 ## [2026-12-31] update | Move checks injured players and promised pickups
 Nobody who is out is counted as playing, and a pickup always has a name. Moves saved before this are asked for again. Updated larrys-move and matchup-memory.
+
+## [2027-01-01] update | Saved chat
+The Larry chat survives a page reload, and a question left mid-answer is asked again once. Updated chat, state and decisions.

@@ -505,6 +505,7 @@ body {
 .larry-chat-avatar { flex-shrink: 0; line-height: 0; }
 .larry-chat-avatar.small { width: 20px; height: 20px; }
 .chat-messages { flex: 1; overflow-y: auto; padding: 12px 0; display: flex; flex-direction: column; gap: 8px; -webkit-overflow-scrolling: touch; }
+.chat-day { align-self: center; flex-shrink: 0; font-size: 0.72rem; color: var(--text-muted); padding: 4px 0; }
 .chat-bubble { max-width: 85%; padding: 10px 14px; border-radius: 16px; font-size: 0.85rem; line-height: 1.5; word-wrap: break-word; }
 .chat-bubble.user { align-self: flex-end; background: var(--accent-blue); color: white; border-bottom-right-radius: 4px; }
 .chat-bubble.assistant { align-self: flex-start; background: var(--bg-card-alt); color: var(--text-primary); border: 1px solid var(--border); border-bottom-left-radius: 4px; }

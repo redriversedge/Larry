@@ -3121,11 +3121,11 @@ function renderSettingsPage() {
   html += '<button id="sync-now-btn" class="btn btn-primary btn-full" ' +
     'style="min-height:44px" onclick="doManualSync(this)">Sync Now</button>';
   if (LeagueLinks.isLinked()) {
-    html += '<button class="btn btn-warning btn-full" style="margin-top:8px;min-height:44px" onclick="if(confirm(\'Sign out of this link? You will need the link again to come back.\'))disconnectEspn()">Sign out of this link</button>';
+    html += '<button class="btn btn-warning btn-full" style="margin-top:8px;min-height:44px" onclick="if(confirm(\'Sign out of this link? This erases your Larry chat, and you will need the link again to come back.\'))disconnectEspn()">Sign out of this link</button>';
   } else {
   // Phase 2: Disconnect clears cookies and cached league/team/roster data,
   // then drops the user back at the wizard. Theme and prefs survive.
-  html += '<button class="btn btn-warning btn-full" style="margin-top:8px" onclick="if(confirm(\'This will sign you out of ESPN and clear your cookies. You will need to reconnect to use Larry.\'))disconnectEspn()">Disconnect ESPN</button>';
+  html += '<button class="btn btn-warning btn-full" style="margin-top:8px" onclick="if(confirm(\'This will sign you out of ESPN, clear your cookies and erase your Larry chat. You will need to reconnect to use Larry.\'))disconnectEspn()">Disconnect ESPN</button>';
   }
   html += '</div>';
 

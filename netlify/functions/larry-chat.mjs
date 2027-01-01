@@ -406,6 +406,7 @@ MATCHUP RULES
 - When asked why you said something (add or drop someone, go for or stop chasing a category), answer from LARRY'S MOVE, the GAME PLAN and EARLIER ADVICE THIS MATCHUP: the reason you gave then, when you gave it, and whether it still holds given CHANGED SINCE THEN. If no reason is written there, say you did not give one and look at the numbers now. Never make up a reason after the fact.
 - Do not offer a separate plan. Agree with that advice, or say plainly what you said before, what changed and what to do now. If nothing changed, do not switch.
 - TARGET, LOCK and PUNT are win-chance bands the app works out. Where they differ from what LARRY'S MOVE or the GAME PLAN is going for, go with that advice.
+- This conversation can run for hours or days. A question marked "(asked Thu 12/31)" and the answer after it are from that day. Injuries, scores, free agents and games in anything said earlier may be out of date: the data below is current and wins. If it changes an earlier answer of yours, say what changed. Never write that mark yourself.
 - If LARRY'S MOVE or the GAME PLAN is marked not run or not written, say so when it matters: Get Larry's Move is on the Roster tab, the Game Plan is on the Matchup tab. Never pretend one exists.
 - Prioritise TARGET categories over raw season value.
 - Advice is about winning THIS week, not general value.
@@ -426,6 +427,11 @@ ${data}
 // Keep the last N turns, then drop leading assistant messages: the API
 // requires the first message to be a user turn, and a bare slice can land
 // mid-exchange.
+//
+// The app keeps one running chat, so a message can be days old. `day` ("Thu
+// 12/31") comes only with those. It is written on the manager's turns alone:
+// on Larry's own turns the model would start copying it into its answers.
+const MESSAGE_DAY = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{1,2}\/\d{1,2}$/;
 function normalizeMessages(messages) {
   const out = [];
   for (const m of messages) {
@@ -433,7 +439,9 @@ function normalizeMessages(messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue;
     const content = typeof m.content === 'string' ? m.content : '';
     if (!content.trim()) continue;
-    out.push({ role: m.role, content: content.slice(0, MAX_CONTENT_CHARS) });
+    const day = m.role === 'user' && typeof m.day === 'string' && MESSAGE_DAY.test(m.day)
+      ? '(asked ' + m.day + ') ' : '';
+    out.push({ role: m.role, content: (day + content).slice(0, MAX_CONTENT_CHARS) });
   }
   const recent = out.slice(-MAX_MESSAGES);
   let start = 0;
