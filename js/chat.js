@@ -13,15 +13,226 @@ var _chatStream = null;
 // not, because the same request will fail the same way.
 var _chatCanRetry = false;
 
+// ------------------------------------------------------------
+// The saved chat
+//
+// The conversation used to live only in _chatHistory, so it was gone every
+// time the page loaded again. An iPhone drops a Home Screen app from memory
+// soon after you leave it, and Larry reloads himself for a new version, so
+// that was most of the time.
+//
+// Saved on this device only, under its own localStorage key per league and
+// team: never sent anywhere, and never part of "Export Data".
+//   messages   _chatHistory, each message with the time it was added (at)
+//   draft      the half-typed question
+//   pending    the last question was still being answered when this was saved
+//   resumed    and Larry has already asked it again once by himself
+// ------------------------------------------------------------
+var CHAT_STORE = 'larry_chat|';
+var CHAT_SAVE_MAX = 100;
+// The function reads the last 20 messages and refuses a body over 160 KB,
+// so sending a long saved chat whole would one day stop every question.
+var CHAT_SEND_MAX = 20;
+// An unanswered question older than this gets a Retry button, not a new try.
+var CHAT_RESUME_MS = 12 * 60 * 60 * 1000;
+// The function stops a reply at 25s. After this with no end, the connection
+// is dead and nothing will arrive.
+var CHAT_ROUND_MS = 45 * 1000;
+
+var _chatScope = null;      // whose chat is in _chatHistory: 'league|team', or ''
+var _chatDraft = '';
+var _chatPending = false;
+var _chatResumed = false;
+var _chatResumeDue = false; // about to ask the pending question again
+var _chatWentAway = false;  // the app was left while this answer was coming
+var _chatRun = 0;           // goes up to disown an answer still on its way
+var _chatAbort = null;
+var _chatDraftTimer = null;
+
+function chatScope() {
+  var league = String((S.espn && S.espn.leagueId) || '');
+  var team = Number(S.myTeam && S.myTeam.teamId) || 0;
+  return league && team ? league + '|' + team : '';
+}
+
+function saveChat() {
+  if (!_chatScope) return;
+  var record = {
+    v: 1, messages: _chatHistory.slice(-CHAT_SAVE_MAX), draft: _chatDraft,
+    pending: _chatPending, resumed: _chatResumed
+  };
+  try {
+    if (!record.messages.length && !record.draft) {
+      localStorage.removeItem(CHAT_STORE + _chatScope);
+      return;
+    }
+    localStorage.setItem(CHAT_STORE + _chatScope, JSON.stringify(record));
+  } catch (e) {
+    // Usually a full store. The recent part is worth more than nothing.
+    try {
+      record.messages = record.messages.slice(-CHAT_SEND_MAX);
+      localStorage.setItem(CHAT_STORE + _chatScope, JSON.stringify(record));
+    } catch (e2) { console.error('Chat not saved:', e2.message); }
+  }
+}
+
+function readSavedChat(scope) {
+  var rec = null;
+  try { rec = JSON.parse(localStorage.getItem(CHAT_STORE + scope) || 'null'); } catch (e) { rec = null; }
+  if (!rec || typeof rec !== 'object') rec = {};
+  rec.messages = (Array.isArray(rec.messages) ? rec.messages : []).filter(function(m) {
+    return m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content;
+  });
+  return rec;
+}
+
+// Put the saved chat on screen the first time chat is used after a page
+// load, and again when the team changes. Cheap when it is already loaded.
+function loadChat() {
+  var scope = chatScope();
+  if (scope === _chatScope) return;
+  dropChatRun();
+  var rec = scope ? readSavedChat(scope) : { messages: [] };
+  _chatScope = scope;
+  _chatHistory = rec.messages;
+  _chatDraft = typeof rec.draft === 'string' ? rec.draft : '';
+  _chatPending = rec.pending === true;
+  _chatResumed = rec.resumed === true;
+  _chatError = '';
+  _chatCanRetry = false;
+
+  var last = _chatHistory.length ? _chatHistory[_chatHistory.length - 1] : null;
+  if (!last || last.role !== 'user') { _chatPending = false; return; }
+  if (canResumeChat()) { queueChatResume(); return; }
+  _chatPending = false;
+  _chatError = 'I never got to answer that one. Tap retry.';
+  _chatCanRetry = true;
+}
+
+// Erase every saved chat on this device (Disconnect ESPN, Reset).
+function forgetChats() {
+  dropChatRun();
+  _chatScope = null;
+  _chatHistory = [];
+  _chatDraft = '';
+  _chatPending = false;
+  _chatError = '';
+  try {
+    Object.keys(localStorage).forEach(function(k) {
+      if (k.indexOf(CHAT_STORE) === 0) localStorage.removeItem(k);
+    });
+  } catch (e) { console.error('Saved chats not erased:', e.message); }
+}
+
+// Disown the answer on its way, if any, and stop paying for it.
+function dropChatRun() {
+  _chatRun++;
+  if (_chatAbort) { try { _chatAbort.abort(); } catch (e) { /* already over */ } }
+  _chatAbort = null;
+  _chatStream = null;
+  _chatSending = false;
+  _chatResumeDue = false;
+}
+
+// Once per question, and only a recent one: a second try costs another AI
+// request, so anything after that is the owner's tap.
+function canResumeChat() {
+  var last = _chatHistory.length ? _chatHistory[_chatHistory.length - 1] : null;
+  if (!last || last.role !== 'user' || !_chatPending || _chatResumed) return false;
+  var age = Date.now() - new Date(last.at).getTime();
+  return age >= 0 && age < CHAT_RESUME_MS;
+}
+
+// Ask the pending question again once the app is on screen and any sync has
+// finished, so the answer uses today's numbers and not the saved ones.
+function queueChatResume() {
+  _chatResumeDue = true;
+  var run = _chatRun;
+  var tries = 60;
+  function go() {
+    if (!_chatResumeDue || run !== _chatRun) return;
+    // Left again: the visibilitychange listener below picks it up.
+    if (document.hidden) return;
+    var busy = (typeof SYNC_IN_PROGRESS !== 'undefined' && SYNC_IN_PROGRESS) ||
+      (typeof LeagueLinks !== 'undefined' && LeagueLinks.isBusy());
+    if (busy && tries-- > 0) { setTimeout(go, 500); return; }
+    _chatResumeDue = false;
+    _chatResumed = true;
+    runChatRequest();
+  }
+  setTimeout(go, 500);
+}
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden) {
+      if (_chatSending) _chatWentAway = true;
+      if (_chatDraftTimer) saveChatDraft();
+    } else if (_chatResumeDue) {
+      queueChatResume();
+    }
+  });
+}
+
+function onChatInput(el) {
+  _chatDraft = el.value;
+  if (_chatDraftTimer) clearTimeout(_chatDraftTimer);
+  _chatDraftTimer = setTimeout(saveChatDraft, 400);
+}
+
+function saveChatDraft() {
+  if (_chatDraftTimer) clearTimeout(_chatDraftTimer);
+  _chatDraftTimer = null;
+  saveChat();
+}
+
+function addChatMessage(role, content) {
+  _chatHistory.push({ role: role, content: content, at: new Date().toISOString() });
+}
+
+// The local calendar day a message was added, or '' when it is not known.
+function chatDay(msg) {
+  return msg.at ? localDateStr(msg.at) : '';
+}
+
+function chatDayLabel(day) {
+  var now = new Date();
+  if (day === localDateStr(now)) return 'Today';
+  if (day === localDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return 'Yesterday';
+  return shortDayLabel(day);
+}
+
+// What goes to the function: the recent messages, with the day on any that
+// are not from today, so Larry does not read last night's injuries as now.
+function chatMessagesToSend() {
+  var today = localDateStr(new Date());
+  return _chatHistory.slice(-CHAT_SEND_MAX).map(function(msg) {
+    var out = { role: msg.role, content: msg.content };
+    var day = chatDay(msg);
+    if (day && day !== today) out.day = shortDayLabel(day);
+    return out;
+  });
+}
+
 function renderChat(container) {
+  loadChat();
+
+  // A sync re-renders this tab every two minutes. Keep the reader's place
+  // and the cursor; the half-typed question is in _chatDraft.
+  var oldList = document.getElementById('chat-messages');
+  var readingAt = oldList && oldList.scrollHeight - oldList.scrollTop - oldList.clientHeight > 60
+    ? oldList.scrollTop : -1;
+  var oldInput = document.getElementById('chat-input');
+  var caret = oldInput && document.activeElement === oldInput ? oldInput.selectionStart : -1;
+
   var html = '<div class="chat-container">';
 
   // Header
   html += '<div class="chat-header">';
   html += '<div class="larry-chat-avatar small">' + getLarryAvatar(20) + '</div>';
   html += '<div class="chat-title">Larry AI</div>';
-  html += '<button class="btn btn-sm" style="min-height:44px" aria-label="Clear chat" ' +
-    'onclick="clearChat()" title="Clear chat">\u{1F5D1}</button>';
+  html += '<button class="btn btn-sm btn-secondary" style="min-height:44px" ' +
+    'onclick="newChat()">New chat</button>';
   html += '</div>';
 
   // Messages
@@ -32,6 +243,7 @@ function renderChat(container) {
   // Input area
   html += '<div class="chat-input-area">';
   html += '<input type="text" class="chat-input" id="chat-input" aria-label="Ask Larry a question" placeholder="Ask Larry..." ';
+  html += 'value="' + esc(_chatDraft) + '" oninput="onChatInput(this)" ';
   html += 'onkeydown="if(event.key===\'Enter\')sendChat()">';
   html += '<button class="chat-send-btn" style="min-height:44px" aria-label="Send" onclick="sendChat()" ' + (_chatSending ? 'disabled' : '') + '>\u{27A4}</button>';
   html += '</div>';
@@ -39,6 +251,12 @@ function renderChat(container) {
   html += '</div>';
   container.innerHTML = html;
   scrollChatToBottom();
+  if (readingAt >= 0) document.getElementById('chat-messages').scrollTop = readingAt;
+  if (caret >= 0) {
+    var input = document.getElementById('chat-input');
+    input.focus();
+    input.setSelectionRange(caret, caret);
+  }
 }
 
 // Only the message list. Re-rendering the whole tab replaced the input
@@ -57,9 +275,15 @@ function scrollChatToBottom() {
   if (msgs) msgs.scrollTop = msgs.scrollHeight;
 }
 
-function clearChat() {
+function newChat() {
+  if (_chatHistory.length && !confirm('Start a new chat? This one will be erased.')) return;
+  dropChatRun();
   _chatHistory = [];
+  _chatPending = false;
+  _chatResumed = false;
   _chatError = '';
+  _chatCanRetry = false;
+  saveChat();
   render();
 }
 
@@ -87,7 +311,15 @@ function chatMessagesHtml() {
     });
     html += '</div>';
   } else {
+    // Day lines only once the chat holds something from before today.
+    var showDays = chatDay(_chatHistory[0]) !== localDateStr(new Date());
+    var shownDay = '';
     _chatHistory.forEach(function(msg) {
+      var day = chatDay(msg);
+      if (showDays && day && day !== shownDay) {
+        html += '<div class="chat-day">' + esc(chatDayLabel(day)) + '</div>';
+        shownDay = day;
+      }
       html += '<div class="chat-bubble ' + msg.role + '">';
       if (msg.role === 'assistant') {
         html += '<div class="chat-avatar">' + getLarryAvatar(16) + ' Larry</div>';
@@ -100,7 +332,7 @@ function chatMessagesHtml() {
   // The live bubble. Built once per request; the deltas patch the two spans
   // inside it rather than re-rendering the list, so the message area does
   // not flicker and the input is never touched (mobile keyboard rule).
-  if (_chatSending) {
+  if (_chatSending || _chatResumeDue) {
     html += '<div class="chat-bubble assistant"><div class="chat-avatar">' + getLarryAvatar(16) + ' Larry</div>';
     html += '<div id="chat-stream-think" class="chat-thinking">' + chatThinkingHtml() + '</div>';
     html += '<div id="chat-stream-text">' + chatStreamTextHtml() + '</div>';
@@ -131,6 +363,9 @@ function chatMessagesHtml() {
 // _chatHistory would replay the model's own reasoning back to it as
 // something Larry had said out loud.
 function chatThinkingHtml() {
+  if (_chatResumeDue) {
+    return '<span class="muted text-xs">Going back to your question...</span>';
+  }
   if (!_chatStream || !_chatStream.think) {
     return '<div class="typing-dots"><span>.</span><span>.</span><span>.</span></div>';
   }
@@ -144,7 +379,8 @@ function chatStreamTextHtml() {
 
 // Patch the live bubble in place. getElementById rather than a re-render so
 // the input element is never replaced mid-answer.
-function paintChatStream() {
+function paintChatStream(stream) {
+  if (stream !== _chatStream) return;
   var think = document.getElementById('chat-stream-think');
   var text = document.getElementById('chat-stream-text');
   if (!think || !text) { renderChatMessages(); return; }
@@ -283,12 +519,19 @@ function buildChatContext() {
 }
 
 async function sendChat(presetMsg) {
+  loadChat();
   var input = document.getElementById('chat-input');
   var message = presetMsg || (input ? input.value.trim() : '');
   if (!message || _chatSending) return;
 
-  if (input) input.value = '';
-  _chatHistory.push({ role: 'user', content: message });
+  // A suggested question leaves what was being typed alone.
+  if (!presetMsg) {
+    if (input) input.value = '';
+    _chatDraft = '';
+  }
+  addChatMessage('user', message);
+  _chatResumeDue = false;
+  _chatResumed = false;
   await runChatRequest();
 }
 
@@ -299,6 +542,9 @@ async function retryChat() {
   if (_chatSending) return;
   var last = _chatHistory.length ? _chatHistory[_chatHistory.length - 1] : null;
   if (!last || last.role !== 'user') return;
+  // Their tap, so no more tries by himself after it.
+  _chatResumeDue = false;
+  _chatResumed = true;
   await runChatRequest();
 }
 
@@ -306,10 +552,13 @@ async function retryChat() {
 // live bubble. Resolves with { tools, assistant } when Larry stopped to ask
 // the app something, { cutShort } when the cap fired, or {} when done.
 // Throws on failure, with _chatCanRetry set when another go might work.
-async function chatRound(messages, toolTurns) {
+// `stream` is this question's own { think, text }: an answer the owner has
+// walked away from with New chat must not write into the next one. `net` runs
+// a network step and turns a broken connection into a dropped error.
+async function chatRound(messages, toolTurns, stream, net) {
   // No `system` field. The function builds the prompt; see the comment at
   // the top of netlify/functions/larry-chat.mjs.
-  var response = await fetch('/.netlify/functions/larry-chat', {
+  var request = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -317,6 +566,10 @@ async function chatRound(messages, toolTurns) {
       messages: messages,
       toolTurns: toolTurns
     })
+  };
+  if (net.signal) request.signal = net.signal;
+  var response = await net.step(function() {
+    return fetch('/.netlify/functions/larry-chat', request);
   });
 
   if (!response.ok) {
@@ -343,10 +596,11 @@ async function chatRound(messages, toolTurns) {
   var decoder = new TextDecoder();
   var buffer = '';
   var streamError = '';
+  var ended = false;
   var out = {};
 
   for (;;) {
-    var chunk = await reader.read();
+    var chunk = await net.step(function() { return reader.read(); });
     if (chunk.done) break;
     buffer += decoder.decode(chunk.value, { stream: true });
     var nl = buffer.indexOf('\n');
@@ -358,19 +612,23 @@ async function chatRound(messages, toolTurns) {
         try { evt = JSON.parse(line); } catch (badLine) { evt = null; }
         if (evt) {
           if (typeof evt.t === 'string') {
-            _chatStream.text += evt.t;
-            paintChatStream();
+            stream.text += evt.t;
+            paintChatStream(stream);
           } else if (typeof evt.k === 'string') {
-            _chatStream.think += evt.k;
-            paintChatStream();
+            stream.think += evt.k;
+            paintChatStream(stream);
           } else if (typeof evt.u === 'string') {
-            _chatStream.think = ChatTools.label(evt.u) + '...';
-            paintChatStream();
+            stream.think = ChatTools.label(evt.u) + '...';
+            paintChatStream(stream);
           } else if (Array.isArray(evt.tools)) {
             out.tools = evt.tools;
             out.assistant = Array.isArray(evt.assistant) ? evt.assistant : [];
+            ended = true;
+          } else if (evt.done) {
+            ended = true;
           } else if (evt.error === 'cut short') {
             out.cutShort = true;
+            ended = true;
           } else if (typeof evt.error === 'string') {
             streamError = evt.error;
           }
@@ -384,25 +642,79 @@ async function chatRound(messages, toolTurns) {
     _chatCanRetry = true;
     throw new Error(streamError);
   }
+  // The function always says how a reply ended. Silence means the connection
+  // went first, so what arrived is not the whole answer.
+  if (!ended) {
+    if (_chatWentAway || !stream.text) throw chatDropped();
+    out.cutShort = true;
+  }
   return out;
 }
 
+function chatDropped() {
+  var e = new Error('The connection dropped before I finished. Tap retry.');
+  e.dropped = true;
+  return e;
+}
+
+// The network side of one question: an abort signal, a clock, and one place
+// that recognises a dead connection. iPhone Safari breaks an open request
+// when the app goes to the background and only says so on the way back.
+function chatNet() {
+  var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  return {
+    signal: ctl ? ctl.signal : undefined,
+    abort: function() { if (ctl) ctl.abort(); },
+    step: function(fn) {
+      var timer = null;
+      var due = Date.now() + CHAT_ROUND_MS;
+      var clock = new Promise(function(resolve, reject) {
+        function late() {
+          if (ctl) ctl.abort();
+          reject(chatDropped());
+        }
+        timer = setTimeout(function() {
+          // Far past due means the phone had the app frozen. Give an answer
+          // that is already waiting a moment to be read before giving up.
+          if (Date.now() - due > 2000) timer = setTimeout(late, 5000);
+          else late();
+        }, CHAT_ROUND_MS);
+      });
+      return Promise.race([fn(), clock]).then(function(v) {
+        clearTimeout(timer);
+        return v;
+      }, function() {
+        clearTimeout(timer);
+        throw chatDropped();
+      });
+    }
+  };
+}
+
 async function runChatRequest() {
+  var run = ++_chatRun;
+  var stream = { think: '', text: '' };
+  var net = chatNet();
   _chatSending = true;
   _chatError = '';
   _chatCanRetry = false;
-  _chatStream = { think: '', text: '' };
+  _chatStream = stream;
+  _chatAbort = net;
+  _chatWentAway = typeof document !== 'undefined' && !!document.hidden;
+  // Saved before the request goes out, so leaving now cannot lose the
+  // question.
+  _chatPending = true;
+  saveChat();
   // Message list only, so the input keeps focus and the mobile keyboard
   // stays open while Larry is thinking.
   renderChatMessages();
 
   var cutShort = false;
+  var failed = null;
+  var reply = '';
 
   try {
-    var messages = [];
-    _chatHistory.forEach(function(msg) {
-      messages.push({ role: msg.role, content: msg.content });
-    });
+    var messages = chatMessagesToSend();
 
     // Tool rounds for THIS question only. Larry asks the app (js/chat-tools.js)
     // for what the snapshot does not hold; each round sends back every
@@ -411,25 +723,26 @@ async function runChatRequest() {
     var toolTurns = [];
     var MAX_ROUNDS = 6;
     for (var round = 0; round < MAX_ROUNDS; round++) {
-      var result = await chatRound(messages, toolTurns);
+      var result = await chatRound(messages, toolTurns, stream, net);
+      if (run !== _chatRun) return;
       if (result.cutShort) { cutShort = true; break; }
       if (!result.tools) break;
-      _chatStream.think = '';
       var labels = result.tools.map(function(c) { return ChatTools.label(c.name); });
-      _chatStream.think = labels.filter(function(l, i) { return labels.indexOf(l) === i; }).join(', ') + '...';
-      paintChatStream();
+      stream.think = labels.filter(function(l, i) { return labels.indexOf(l) === i; }).join(', ') + '...';
+      paintChatStream(stream);
       var answers = await Promise.all(result.tools.map(function(c) {
         return ChatTools.run(c.name, c.input).then(function(text) {
           return { tool_use_id: c.id, content: text };
         });
       }));
+      if (run !== _chatRun) return;
       toolTurns.push({ assistant: result.assistant, results: answers });
       // Text written before a tool call is usually "let me check"; keep it
       // apart from what comes next.
-      if (_chatStream.text && !/\n\n$/.test(_chatStream.text)) _chatStream.text += '\n\n';
+      if (stream.text && !/\n\n$/.test(stream.text)) stream.text += '\n\n';
     }
 
-    var reply = _chatStream.text.replace(/\n+$/, '');
+    reply = stream.text.replace(/\n+$/, '');
     if (cutShort) {
       // A partial answer is worth keeping; the note tells the reader why it
       // stops where it does, and tells the model the same thing if they
@@ -446,19 +759,33 @@ async function runChatRequest() {
       _chatCanRetry = true;
       throw new Error('Larry did not manage an answer. Tap retry.');
     }
-
-    _chatHistory.push({ role: 'assistant', content: reply });
-    _chatError = '';
   } catch (e) {
-    console.error('Chat error:', e);
+    failed = e;
+  }
+
+  // New chat, another team or a reset got here first: not this chat's answer.
+  if (run !== _chatRun) return;
+
+  _chatStream = null;
+  _chatSending = false;
+  _chatAbort = null;
+
+  if (!failed) {
+    addChatMessage('assistant', reply);
+    _chatPending = false;
+  } else if (failed.dropped && _chatWentAway && canResumeChat()) {
+    // They left mid-answer and the phone cut the connection. Still pending.
+    queueChatResume();
+  } else {
+    console.error('Chat error:', failed);
     // Show the error in the UI, do NOT push it into _chatHistory. Error
     // text in the history gets replayed to the model as a real assistant
     // turn on every subsequent message, which both wastes tokens and
     // teaches it that apologising about API keys is a normal reply.
-    _chatError = e.message || 'Something went wrong.';
+    _chatError = failed.message || 'Something went wrong.';
+    if (failed.dropped) _chatCanRetry = true;
+    _chatPending = false;
   }
-
-  _chatStream = null;
-  _chatSending = false;
+  saveChat();
   renderChatMessages();
 }

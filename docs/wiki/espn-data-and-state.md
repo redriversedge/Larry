@@ -2,7 +2,7 @@
 
 Last checked: 2026-12-16. Sources: `js/espn.js`, `js/core.js`, `docs/KEY_CONCEPTS.md`.
 
-- **State:** everything lives in the global `S` object, saved to localStorage as `larry_state`. Shape changes go through `migrateState()` in `core.js` with an `APP_VERSION` bump.
+- **State:** everything lives in the global `S` object, saved to localStorage as `larry_state`. Shape changes go through `migrateState()` in `core.js` with an `APP_VERSION` bump. The Larry chat is saved under its own key ([chat.md](chat.md)).
 - **Stats are per-game** once `parsePlayer` runs. Raw totals sit under `p.stats.totals`. Never divide `stats.season` by games again.
 - **Season id** is the year the season ends (2026-27 is 2027). Never hardcode it.
 - **Cookies:** `espn_s2` and `SWID` stay on the device in `S.espn`. Linked by manual paste or the Larry Link bookmarklet via `/link`. A 401 marks them expired. A device opened from a [league link](league-links.md) has `S.espn.pass` set and no cookies.

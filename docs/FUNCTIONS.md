@@ -73,4 +73,6 @@ The reply **streams**. `runChatRequest()` reads newline-delimited JSON frames (s
 - **Error text never enters `_chatHistory`**, or every later request replays "Chat is unavailable right now." to the model as a real assistant turn and teaches it that apologising is a normal answer.
 - **Thinking text never enters `_chatHistory` either.** It is the model's own reasoning, shown dimmed as progress and discarded when the answer starts.
 - Any retryable failure (504, 502, 500, 429, or a cut-short) shows a **Retry** button. Retry resends the question already at the end of the history; it must not push the user turn again.
-Pinned by `tests/functions/chatClient.test.ts` and `tests/functions/larryChatStream.test.ts`.
+- **The chat is saved on the device** after every question and answer, and loaded the first time chat is used on a page (`loadChat()`, `saveChat()`). `_chatRun` disowns an answer still on its way when New chat, a team change or a reset comes first, so check it after every `await`.
+
+Pinned by `tests/functions/chatClient.test.ts`, `tests/functions/chatSaved.test.ts` and `tests/functions/larryChatStream.test.ts`.

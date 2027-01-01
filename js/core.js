@@ -192,7 +192,6 @@ function initState() {
       // docs/PROJECTIONS_BACKTEST.md.
       useLarryProjections: false
     },
-    chatHistory: [],
     analysisCache: {
       zScores: null, projections: null, tradeTargets: null,
       puntAnalysis: null, lastComputed: null,
@@ -530,7 +529,7 @@ function safeRender(container) {
       '<button class="btn btn-primary" onclick="render()">Retry</button> ' +
       '<button class="btn btn-secondary" onclick="switchTab(0)">Go to Roster</button> ' +
       '<button class="btn btn-warning" onclick="changeTeam()">Change Team</button> ' +
-      '<button class="btn btn-danger" onclick="if(confirm(\'Reset all data?\')){S=initState();saveState();render();}">Reset App</button></div>';
+      '<button class="btn btn-danger" onclick="if(confirm(\'Reset all data?\')){if(typeof forgetChats===\'function\')forgetChats();S=initState();saveState();render();}">Reset App</button></div>';
   }
 }
 
@@ -982,6 +981,7 @@ function completeSetup() {
 
 function resetSetup() {
   if (typeof LeagueLinks !== 'undefined') LeagueLinks.forget();
+  if (typeof forgetChats === 'function') forgetChats();
   S.espn = initState().espn; S.league = initState().league; S.myTeam = initState().myTeam;
   S.teams = []; S.setupComplete = false; S.espn.connected = false;
   _setupStep = 1; _wizardData = { leagueId: '', espnS2: '', swid: '' };
@@ -1001,9 +1001,11 @@ function gotoBookmarkletInstall() {
 }
 
 // Phase 2: clear ESPN cookies and cached league/team/roster data, then
-// drop the user back at the wizard. Theme, watchlist, prefs are kept.
+// drop the user back at the wizard. Theme, watchlist, prefs are kept. The
+// saved Larry chat goes too: it is about this league and this team.
 function disconnectEspn() {
   if (typeof LeagueLinks !== 'undefined') LeagueLinks.forget();
+  if (typeof forgetChats === 'function') forgetChats();
   S.espn = initState().espn;
   S.league = initState().league;
   S.myTeam = initState().myTeam;
