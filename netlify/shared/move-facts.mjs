@@ -14,6 +14,10 @@
 // the card (gamesLeft) is written here from the same schedule, so the real
 // days are always on screen whatever the model wrote.
 //
+// It also finds sentences that count a player who is out as starting or
+// playing (injuredClaims): on Dec 31 2026 a Move said nine players were
+// "already starting", and two of them were out.
+//
 // ctx.schedule comes from larryMoveSchedule() in js/larry-move.js:
 //   { from, to, start, end, planFrom, planTo, teams: { TOR: ["2026-12-30", ...] } }
 
@@ -98,11 +102,21 @@ export function moveFacts(ctx, toolTurns) {
   lasts.forEach((p, l) => { if (p) patterns.push([l, p]); });
   patterns.sort((a, b) => b[0].length - a[0].length);
 
+  // For a list of the owner's own players, a last name he shares with a
+  // free agent or an opponent means the owner's.
+  const own = new Map();
+  players.forEach((p) => {
+    const l = lastName(p.name);
+    if (p.mine && l.length >= 3 && lasts.get(l) === null) own.set(l, own.has(l) ? null : p);
+  });
+  const ownPatterns = [];
+  own.forEach((p, l) => { if (p) ownPatterns.push([l, p]); });
+
   // Players named in a text, in order: [{ at, end, player }].
-  function mentions(text) {
+  function mentions(text, ownFirst) {
     const src = fold(text);
     const out = [];
-    patterns.forEach(([n, p]) => {
+    (ownFirst ? patterns.concat(ownPatterns) : patterns).forEach(([n, p]) => {
       const re = new RegExp('(?<![A-Za-z])' + escapeRe(n) + '(?![A-Za-z])', 'g');
       for (let m = re.exec(src); m; m = re.exec(src)) {
         const at = m.index, end = at + n.length;
@@ -233,9 +247,53 @@ export function falseGameClaims(text, facts, about) {
   return out;
 }
 
-// The text without the sentences the schedule contradicts.
+// ---------- players who are out ----------
+
+const OUT = /^(?:OUT|SUSPENSION|SUSPENDED|INJURY_RESERVE|IR)$/i;
+export function isOut(p) { return !!p && OUT.test(String(p.status || '')); }
+
+// A run of names: "Towns, Daniels and Fox". \u0002n\u0003 stands for a known
+// player; other capitalized words are names this request does not know.
+const NAME = "(?:\u0002\\d+\u0003|[A-Z][A-Za-z'.-]*)";
+const NAMES = NAME + '(?:(?:,? (?:and|plus|&) |, ?| )' + NAME + ')*';
+const PLAYING = '(?:starting(?! to\\b)|starts?(?! \\w+ing\\b)|active|healthy|available|good to go|playing|plays?|suits? up|suiting up|in (?:your|the|his) (?:starting )?(?:lineup|five)|(?:have|has) (?:a )?games? (?:today|tonight|tomorrow))(?![A-Za-z])';
+const ALSO = '(?:(?:are|is|all|both|each|already|still|also|now|currently|will|should|set to|can) )*';
+const PLAYING_AFTER = new RegExp('(' + NAMES + ')(?:\\)|, (?:all|both|who|each))? ' + ALSO + PLAYING, 'g');
+const PLAYING_BEFORE = new RegExp('\\b(?:[Ss]tart(?:ing)?|[Pp]lay|[Rr]oll with|[Ll]ock in|[Ss]tarters|(?:[Aa]ctive|[Hh]ealthy|[Aa]vailable) (?:players|starters|bodies|guys)|[Ll]ineup of)(?: (?:are|is|like|both|with))?(?:: ?| ?\\(| )(' + NAMES + ')', 'g');
+// Talk about a return or a condition is not a claim that he plays now.
+const HEDGE = /\b(?:if|once|when|until|unless|whether|return(?:s|ed|ing)?|could|might|may|would|were|cleared|instead of|rather than|don't|do not|not|never|avoid|stop)\b|(?<!-)\bback\b(?!-)/i;
+
+// Statements that count a player who is out as starting or playing:
+// [{ sentence, player }].
+export function injuredClaims(text, facts) {
+  const out = [];
+  sentences(text).forEach((sentence) => {
+    // Clause by clause, so "wait until Friday; Fox is starting" still counts.
+    sentence.split(/;|, but |, so /).forEach((part) => {
+      const named = facts.mentions(part, true);
+      if (!named.some((n) => isOut(n.player))) return;
+      let src = '';
+      let at = 0;
+      named.forEach((n, i) => { src += fold(part.slice(at, n.at)) + '\u0002' + i + '\u0003'; at = n.end; });
+      src += fold(part.slice(at));
+      if (HEDGE.test(src)) return;
+      [PLAYING_AFTER, PLAYING_BEFORE].forEach((base) => {
+        const re = new RegExp(base.source, 'g');
+        for (let m = re.exec(src); m; m = re.exec(src)) {
+          (m[1].match(/\u0002\d+/g) || []).forEach((t) => {
+            const p = named[Number(t.slice(1))].player;
+            if (isOut(p) && !out.some((o) => o.sentence === sentence.trim() && o.player === p)) out.push({ sentence: sentence.trim(), player: p });
+          });
+        }
+      });
+    });
+  });
+  return out;
+}
+
+// The text without the sentences the schedule or the injury list contradicts.
 export function withoutFalseClaims(text, facts, about) {
-  const bad = falseGameClaims(text, facts, about).map((f) => f.sentence);
+  const bad = falseGameClaims(text, facts, about).concat(injuredClaims(text, facts)).map((f) => f.sentence);
   if (!bad.length) return text;
   return sentences(text).filter((s) => bad.indexOf(s.trim()) < 0).join('').trim();
 }

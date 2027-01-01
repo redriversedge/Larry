@@ -463,7 +463,7 @@ describe("a wrong answer does not become the plan", () => {
     const d = device();
     answers = [move({ actions: undefined }), move({ actions: undefined }), move()];
     const html = await d.ask();
-    expect(html).toContain("not who to drop");
+    expect(html).toContain("without naming who to add and who to drop");
     expect(html).not.toContain("Add Steals Streamer");
     expect(d.MatchupMemory.lastMove(false)).toBeNull();
     // The next tap is a real new question, not "nothing has changed".
@@ -481,6 +481,21 @@ describe("a wrong answer does not become the plan", () => {
     const told = JSON.stringify(d.MatchupMemory.forChat()) + JSON.stringify(d.MatchupMemory.forPrompt("plan", false, [])) + JSON.stringify(d.S.matchupMemory);
     expect(told).not.toContain("no game Wednesday");
     expect(chat.buildSystemPrompt(d.chatContext())).toContain("Bench Wing 3 (Mon, Wed, Fri)");
+  });
+
+  it("does not lean on a Move saved before injured players were checked", async () => {
+    const d = device();
+    answers = [move(), move({ headline: "Second look." })];
+    await d.ask();
+    Object.values(d.S.matchupMemory).forEach((rec: any) => {
+      if (rec && rec.move) rec.move.result.checked = 1;
+      // The version before this one stored true.
+      if (rec && rec.log) rec.log.forEach((e: any) => { e.checked = true; });
+    });
+    expect(d.card()).toContain("Get Larry's Move");
+    expect(chat.buildSystemPrompt(d.chatContext())).not.toContain("Steals are close.");
+    expect(await d.ask()).toContain("Second look.");
+    expect(prompts[1]).toContain("Steals Streamer");
   });
 
   it("does not lean on a Move saved before the checks existed", async () => {
